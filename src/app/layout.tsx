@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { Inter, JetBrains_Mono } from "next/font/google"
 import "./globals.css"
+import { recoveryLinkScript } from '@/lib/auth/recovery'
 import { Providers } from "./providers"
 import { THEME_COLOR, themeColorScript } from "@/lib/utils/theme-color"
 
@@ -87,6 +88,7 @@ export default function RootLayout({
       >
         {/* First in body: the theme-color tags in <head> exist by now */}
         <script dangerouslySetInnerHTML={{ __html: themeColorScript }} />
+        <script dangerouslySetInnerHTML={{ __html: recoveryLinkScript }} />
         <Providers>{children}</Providers>
       </body>
     </html>

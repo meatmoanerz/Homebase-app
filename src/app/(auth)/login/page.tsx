@@ -162,7 +162,12 @@ export default function LoginPage() {
                 </div>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="password">Lösenord</Label>
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="password">Lösenord</Label>
+                  <Link href="/forgot-password" className="-my-3 py-3 text-sm text-hb-cognac font-medium hover:underline">
+                    Glömt lösenord?
+                  </Link>
+                </div>
                 <Input
                   id="password"
                   type="password"
