@@ -6,6 +6,10 @@ import { isOptionalModule, type OptionalModule } from '@/lib/onboarding/modules'
 // The user is always taken from the session cookie, never from the request
 // body, so one user can never write to another user's profile.
 
+// Holds the card invoice. The purchases on it are already counted one by one,
+// so the category is kept out of the expense total.
+const CARD_INVOICE_CATEGORY = 'Kreditkort'
+
 const DEFAULT_CATEGORIES = [
   // Fixed expenses
   { name: 'A-Kassa', cost_type: 'Fixed', subcategory: 'Home', is_default: true },
@@ -28,7 +32,7 @@ const DEFAULT_CATEGORIES = [
   { name: 'Resor', cost_type: 'Variable', subcategory: 'Entertainment', is_default: true },
   { name: 'CSN', cost_type: 'Variable', subcategory: 'Other', is_default: true },
   { name: 'Övriga lån', cost_type: 'Variable', subcategory: 'Loans', is_default: true },
-  { name: 'Kreditkort', cost_type: 'Variable', subcategory: 'Other', is_default: true },
+  { name: CARD_INVOICE_CATEGORY, cost_type: 'Variable', subcategory: 'Other', is_default: true },
   { name: 'Övrigt Rörligt', cost_type: 'Variable', subcategory: 'Other', is_default: true },
   // Savings
   { name: 'Amortering', cost_type: 'Savings', subcategory: 'Savings', is_default: true },
@@ -120,11 +124,25 @@ export async function POST(request: Request) {
     if (categoriesCreated) {
       const { error: catError } = await admin
         .from('categories')
-        .insert(DEFAULT_CATEGORIES.map((cat) => ({ ...cat, user_id: userId })))
+        .insert(DEFAULT_CATEGORIES.map((cat) => ({
+          ...cat,
+          user_id: userId,
+          excludes_from_expense_total: cat.name === CARD_INVOICE_CATEGORY,
+        })))
       if (catError) {
         console.error('Setup: category seed failed', catError)
         return NextResponse.json({ error: 'Failed to create categories' }, { status: 500 })
       }
+    } else {
+      // The database trigger that seeds new profiles may lack the flag.
+      const { error: flagError } = await admin
+        .from('categories')
+        .update({ excludes_from_expense_total: true })
+        .eq('user_id', userId)
+        .eq('name', CARD_INVOICE_CATEGORY)
+        .eq('is_default', true)
+        .eq('excludes_from_expense_total', false)
+      if (flagError) console.error('Setup: card invoice flag failed (non-fatal)', flagError)
     }
 
     return NextResponse.json({ success: true, categoriesCreated })

@@ -10,10 +10,20 @@ export interface AssignmentOption {
 }
 
 /**
+ * What a new expense is assigned to unless the user says otherwise: shared in
+ * a household, your own when you have no partner. While the partner is still
+ * loading (undefined) the household default is kept.
+ */
+export function useDefaultAssignment(): CostAssignment {
+  const { data: partner } = usePartner()
+  return partner === null ? 'personal' : 'shared'
+}
+
+/**
  * Returns the cost-assignment options for select dropdowns, with the
  * actual person names resolved:
  *   - 'personal' → logged-in user's first name
- *   - 'shared'   → 'Delad'
+ *   - 'shared'   → 'Delad' (omitted if no partner connected)
  *   - 'partner'  → partner's first name (omitted if no partner connected)
  *
  * Use everywhere a cost_assignment <select> is rendered so the wording
@@ -32,11 +42,15 @@ export function useAssignmentOptions(sharedLabel = 'Delad'): AssignmentOption[] 
         value: 'personal',
         label: resolveAssignmentLabel('personal', { me, partner: partnerProfile, sharedLabel }),
       },
-      {
+    ]
+
+    // Nothing to share with when there is no partner
+    if (partner !== null) {
+      options.push({
         value: 'shared',
         label: resolveAssignmentLabel('shared', { me, partner: partnerProfile, sharedLabel }),
-      },
-    ]
+      })
+    }
 
     // Only show partner option if a partner is connected
     if (partnerProfile) {

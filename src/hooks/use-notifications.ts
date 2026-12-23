@@ -42,11 +42,12 @@ export const useSeenNotifications = create<SeenStore>()(
 const SOURCE_LABELS: Record<string, string> = {
   amex_auto: 'Amex',
   norwegian_auto: 'Norwegian',
+  card_auto: 'Kreditkort',
   bank_auto: 'Bankimport',
 }
 
 function importNotification(batch: StagingBatch): AppNotification {
-  const source = batch.source ? SOURCE_LABELS[batch.source] ?? 'Import' : 'AI-import'
+  const source = batch.source ? SOURCE_LABELS[batch.source] ?? 'Import' : 'Automatisk import'
   const hoursLeft = (new Date(batch.expires_at).getTime() - Date.now()) / 3_600_000
   const expiresSoon = !batch.pinned && hoursLeft > 0 && hoursLeft < 12
   return {

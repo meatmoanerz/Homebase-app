@@ -7,7 +7,7 @@ import { useCCMExpenses, groupExpensesByInvoicePeriod } from '@/hooks/use-expens
 import { useUser, usePartner } from '@/hooks/use-user'
 import { useDeleteExpense } from '@/hooks/use-expenses'
 import { ExpenseEditDialog } from '@/components/expenses/expense-edit-dialog'
-import { formatCurrency, formatRelativeDate } from '@/lib/utils/formatters'
+import { formatCurrency, formatRelativeDate, formatDayOrdinal } from '@/lib/utils/formatters'
 import { motion } from 'framer-motion'
 import { CreditCard, Trash2, Calendar } from 'lucide-react'
 import { cn } from '@/lib/utils/cn'
@@ -66,14 +66,14 @@ export function CCMExpensesList() {
       <Card className="border-0 shadow-sm">
         <CardContent className="py-12 text-center">
           <CreditCard className="w-12 h-12 mx-auto text-muted-foreground/30 mb-3" />
-          <p className="text-muted-foreground font-medium">CCM är inte aktiverat</p>
+          <p className="text-muted-foreground font-medium">Kreditkort är inte påslaget</p>
           <p className="text-sm text-muted-foreground/70 mt-1 mb-4">
-            Aktivera kreditkortshanteraren för att spåra kreditkortsutgifter
+            Slå på det så ser du vad nästa faktura blir
           </p>
           <Link href="/settings/ccm">
             <Button variant="outline" size="sm">
               <CreditCard className="w-4 h-4 mr-2" />
-              Aktivera CCM
+              Slå på Kreditkort
             </Button>
           </Link>
         </CardContent>
@@ -144,7 +144,7 @@ export function CCMExpensesList() {
       >
         <div className="flex items-center gap-2 text-xs text-muted-foreground px-1">
           <Calendar className="w-3.5 h-3.5" />
-          <span>Brytdatum: den {invoiceBreakDate}:e varje månad</span>
+          <span>Brytdatum: den {formatDayOrdinal(invoiceBreakDate)} varje månad</span>
           <Link href="/settings/ccm" className="text-hb-terracotta hover:underline ml-auto">
             Ändra
           </Link>

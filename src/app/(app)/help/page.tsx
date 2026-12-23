@@ -36,8 +36,8 @@ const helpTopics = [
   },
   {
     icon: CreditCard,
-    title: 'Kreditkortshanterare (CCM)',
-    description: 'Aktivera under Mer → Funktioner för att separera kreditkortsutgifter från direkta utgifter.',
+    title: 'Kreditkort',
+    description: 'Slå på under Mer → Funktioner. Lägg till kortet med brytdatum och förfallodag, så ser du vad nästa faktura blir. Köp med Apple Pay kan hamna här av sig själva, se Mer → Koppla Apple Pay.',
   },
   {
     icon: Users,

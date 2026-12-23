@@ -50,7 +50,7 @@ export default function RegisterPage() {
     if (error) {
       toast.error(error.message)
     } else {
-      toast.success('Konto skapat! Kontrollera din e-post för verifiering.')
+      toast.success('Kontot är skapat!')
       // Full page load: the new account starts with an empty cache.
       window.location.assign('/onboarding')
     }
@@ -89,7 +89,7 @@ export default function RegisterPage() {
             transition={{ duration: 0.5, delay: 0.2 }}
             className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-hb-cognac text-white mb-4 shadow-lg"
           >
-            <span className="text-2xl font-bold">S</span>
+            <span className="text-2xl font-bold">H</span>
           </motion.div>
           <h1 className="text-3xl font-bold text-hb-cognac">Homebase</h1>
           <p className="text-muted-foreground mt-1">Din personliga ekonomi</p>

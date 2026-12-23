@@ -441,7 +441,7 @@ export function ExpenseEditDialog({ expense, open, onOpenChange }: ExpenseEditDi
                       Betald med kreditkort
                     </Label>
                     <p className="text-xs text-muted-foreground">
-                      Registreras som CCM-utgift
+                      Hamnar på kortfakturan
                     </p>
                   </div>
                 </div>

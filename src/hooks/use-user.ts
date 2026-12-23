@@ -1,6 +1,6 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { toast } from 'sonner'
 import type { Profile } from '@/types'
@@ -104,7 +104,7 @@ export function useSetCCMEnabled() {
       return { previous }
     },
     onSuccess: (_data, { enabled }) => {
-      toast.success(enabled ? 'Kreditkortshanteraren aktiverad' : 'Kreditkortshanteraren avstängd')
+      toast.success(enabled ? 'Kreditkort är påslaget' : 'Kreditkort är avstängt')
     },
     onError: (_error, _vars, context) => {
       if (context?.previous) queryClient.setQueryData(['user'], context.previous)
@@ -122,16 +122,28 @@ export function usePartner() {
     queryFn: async () => {
       const response = await fetch('/api/partner', { cache: 'no-store' })
       const data = await response.json()
-      
-      if (data.error) {
-        console.error('usePartner: API error:', data.error)
-        return null
-      }
-      
-      return data.partner as Profile | null
+
+      // An error is not the same as "no partner": null is only returned when
+      // the user is known to be on their own (see useDefaultAssignment).
+      if (data.error) throw new Error(data.error)
+
+      return (data.partner ?? null) as Profile | null
     },
     staleTime: 10 * 60 * 1000 // 10 min — sällan ändrad,
   })
+}
+
+/**
+ * The assignment to save. Without a partner there is no one to share with, so
+ * "shared" is stored as the user's own; otherwise the expense would be split
+ * in half the day a partner joins, and card invoices would be split already now.
+ */
+export function assignmentToSave<T extends string | null | undefined>(
+  queryClient: QueryClient,
+  assignment: T
+): T | 'personal' {
+  const solo = queryClient.getQueryData(['partner']) === null
+  return solo && assignment === 'shared' ? 'personal' : assignment
 }
 
 export function usePartnerConnection() {

@@ -14,6 +14,7 @@ import { toast } from 'sonner'
 import { Loader2, CreditCard, ChevronDown, Check, Calendar } from 'lucide-react'
 import { cn } from '@/lib/utils/cn'
 import type { Category } from '@/types'
+import { formatDayOrdinal } from '@/lib/utils/formatters'
 
 const recurringExpenseSchema = z.object({
   amount: z.number().positive('Belopp måste vara positivt'),
@@ -131,7 +132,7 @@ export function RecurringExpenseForm({ onSuccess }: RecurringExpenseFormProps) {
 
   const getDayDisplay = (day: number) => {
     if (day === 31) return 'Sista dagen i månaden'
-    return `Den ${day}:e varje månad`
+    return `Den ${formatDayOrdinal(day)} varje månad`
   }
 
   async function onSubmit(data: RecurringExpenseFormData) {
@@ -423,7 +424,7 @@ export function RecurringExpenseForm({ onSuccess }: RecurringExpenseFormProps) {
                 Betald med kreditkort
               </Label>
               <p className="text-xs text-muted-foreground">
-                Registreras som CCM-utgift
+                Hamnar på kortfakturan
               </p>
             </div>
           </div>

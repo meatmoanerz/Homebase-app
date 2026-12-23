@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useUser, usePartner, useSetCCMEnabled } from '@/hooks/use-user'
 import { useCCMExpenses } from '@/hooks/use-expenses'
@@ -11,9 +12,9 @@ import { Button } from '@/components/ui/button'
 import { LoadingPage } from '@/components/shared/loading-spinner'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ExpenseEditDialog } from '@/components/expenses/expense-edit-dialog'
-import { ArrowLeft, CreditCard, AlertTriangle, Trash2, ChevronDown, ChevronUp, Calendar, Check, CheckCircle2, Undo2, Receipt, Plus, Pencil, Star } from 'lucide-react'
+import { ArrowLeft, CreditCard, AlertTriangle, Trash2, ChevronDown, ChevronUp, Calendar, Check, CheckCircle2, Undo2, Receipt, Plus, Pencil, Star, Nfc, Upload } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatCurrency, formatRelativeDate } from '@/lib/utils/formatters'
+import { formatCurrency, formatDayOrdinal, formatRelativeDate } from '@/lib/utils/formatters'
 import { format } from 'date-fns'
 import { sv } from 'date-fns/locale'
 import { cn } from '@/lib/utils/cn'
@@ -43,6 +44,18 @@ function getInvoiceStatus(period: string, card: CreditCardType): 'current' | 'up
   return 'past'
 }
 
+/** What the invoice costs: the amount on it once entered, otherwise the purchases so far. */
+function invoiceTotal(expenses: ExpenseWithCategory[], invoice: CCMInvoice | undefined): number {
+  return invoice?.actual_amount ? Number(invoice.actual_amount) : sumCardExpenses(expenses)
+}
+
+/** The due date has passed. */
+function isOverdue(period: string, card: CreditCardType): boolean {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  return getInvoicePaymentDate(period, card) < today
+}
+
 interface InvoicePeriodCardProps {
   card: CreditCardType
   period: string
@@ -61,7 +74,6 @@ function InvoicePeriodCard({ card, period, expenses, invoice, user, partner, onD
   const [editingAmount, setEditingAmount] = useState(false)
   const [invoiceInput, setInvoiceInput] = useState(invoice?.actual_amount?.toString() || '')
 
-  const periodTotal = sumCardExpenses(expenses)
   const status = getInvoiceStatus(period, card)
   const paymentDate = getInvoicePaymentDate(period, card)
   const actualAmount = invoice?.actual_amount || 0
@@ -112,7 +124,7 @@ function InvoicePeriodCard({ card, period, expenses, invoice, user, partner, onD
           </div>
           <div className="flex items-center gap-2">
             <span className="text-sm font-bold text-hb-terracotta">
-              {formatCurrency(periodTotal)}
+              {formatCurrency(invoiceTotal(expenses, invoice))}
             </span>
             {expanded ? (
               <ChevronUp className="w-4 h-4 text-muted-foreground" />
@@ -321,6 +333,8 @@ interface CreditCardSectionProps {
   onEdit: (expense: ExpenseWithCategory) => void
   onUpdateInvoice: (cardId: string, period: string, amount: number) => void
   onTogglePaid: (cardId: string, period: string, paid: boolean, actualAmount: number) => void
+  onMarkPaid: (card: CreditCardType, periods: string[]) => void
+  markingPaid: boolean
 }
 
 function CreditCardSection({
@@ -331,6 +345,8 @@ function CreditCardSection({
   user,
   partner,
   onEditCard,
+  onMarkPaid,
+  markingPaid,
   ...handlers
 }: CreditCardSectionProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
@@ -340,7 +356,8 @@ function CreditCardSection({
   const entries = Array.from(periods.entries())
   const unpaid = entries.filter(([period]) => !invoiceFor(period)?.paid_at)
   const paid = entries.filter(([period]) => !!invoiceFor(period)?.paid_at)
-  const unpaidTotal = unpaid.reduce((sum, [, exps]) => sum + sumCardExpenses(exps), 0)
+  const unpaidTotal = unpaid.reduce((sum, [period, exps]) => sum + invoiceTotal(exps, invoiceFor(period)), 0)
+  const overdue = unpaid.map(([period]) => period).filter((period) => isOverdue(period, card))
 
   const renderPeriod = ([period, expenses]: [string, ExpenseWithCategory[]]) => (
     <InvoicePeriodCard
@@ -377,7 +394,7 @@ function CreditCardSection({
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              Bryts den {card.invoice_break_date}:e · betalas den {card.due_day}:e
+              Bryts den {formatDayOrdinal(card.invoice_break_date)} · betalas den {formatDayOrdinal(card.due_day)}
             </p>
           </div>
         </div>
@@ -402,10 +419,47 @@ function CreditCardSection({
             <div className="px-3 pb-3 space-y-3">
               {unpaid.length === 0 && paid.length === 0 ? (
                 <div className="py-6 text-center">
-                  <p className="text-sm text-muted-foreground">Inga transaktioner på kortet ännu</p>
+                  <p className="text-sm font-medium">Kortet är klart. Nu behövs dina köp</p>
+                  <p className="text-[13px] text-muted-foreground mt-1 mb-4">
+                    Koppla Apple Pay så kommer nya köp in av sig själva
+                    {card.issuer ? ', och läs in en fil för dem du redan gjort.' : '. Du kan också skriva in dem för hand.'}
+                  </p>
+                  <div className="flex flex-col gap-2">
+                    <Button asChild>
+                      <Link href="/settings/shortcuts"><Nfc className="w-4 h-4 mr-2" />Koppla Apple Pay</Link>
+                    </Button>
+                    <Button asChild variant="outline">
+                      {card.issuer ? (
+                        <Link href="/import"><Upload className="w-4 h-4 mr-2" />Läs in en fil från {card.issuer}</Link>
+                      ) : (
+                        <Link href="/expenses"><Plus className="w-4 h-4 mr-2" />Skriv in ett köp</Link>
+                      )}
+                    </Button>
+                  </div>
                 </div>
               ) : (
-                unpaid.map(renderPeriod)
+                <>
+                  {overdue.length > 0 && (
+                    <div className="rounded-xl bg-secondary/60 p-3 space-y-2">
+                      <p className="text-[13px]">
+                        {overdue.length === 1
+                          ? 'En faktura har passerat förfallodagen men är inte markerad som betald.'
+                          : `${overdue.length} fakturor har passerat förfallodagen men är inte markerade som betalda.`}
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={markingPaid}
+                        onClick={() => onMarkPaid(card, overdue)}
+                      >
+                        <CheckCircle2 className="w-4 h-4 mr-2" />
+                        {overdue.length === 1 ? 'Markera den som betald' : 'Markera dem som betalda'}
+                      </Button>
+                    </div>
+                  )}
+                  {unpaid.map(renderPeriod)}
+                </>
               )}
 
               {paid.length > 0 && (
@@ -554,6 +608,26 @@ export default function CCMDashboardPage() {
     }
   }
 
+  // Importing history leaves every old invoice unpaid; settle them in one go.
+  const handleMarkPaid = async (card: CreditCardType, periods: string[]) => {
+    const count = periods.length === 1 ? 'fakturan' : `${periods.length} fakturor`
+    try {
+      await Promise.all(
+        periods.map((period) =>
+          setPeriodPaid.mutateAsync({
+            creditCardId: card.id,
+            period,
+            paid: true,
+            actualAmount: invoiceMap.get(`${card.id}:${period}`)?.actual_amount || 0,
+          })
+        )
+      )
+      toast.success(`Markerade ${count} som ${periods.length === 1 ? 'betald' : 'betalda'}`)
+    } catch {
+      toast.error('Kunde inte markera alla fakturor. Försök igen.')
+    }
+  }
+
   if (userLoading || expensesLoading || cardsLoading) {
     return <LoadingPage />
   }
@@ -570,17 +644,16 @@ export default function CCMDashboardPage() {
             <ArrowLeft className="w-5 h-5" />
           </Button>
           <div>
-            <h1 className="text-xl font-bold text-hb-cognac">Kreditkortshanterare</h1>
-            <p className="text-sm text-muted-foreground">CCM</p>
+            <h1 className="text-xl font-bold text-hb-cognac">Kreditkort</h1>
           </div>
         </motion.div>
 
         <Card className="border-0 shadow-sm">
           <CardContent className="py-12 text-center">
             <CreditCard className="w-12 h-12 mx-auto text-muted-foreground/30 mb-3" />
-            <p className="text-muted-foreground font-medium">CCM är inte aktiverat</p>
+            <p className="text-muted-foreground font-medium">Kreditkort är inte påslaget</p>
             <p className="text-sm text-muted-foreground/70 mt-1 mb-4">
-              Aktivera kreditkortshanteraren för att spåra kreditkortsutgifter
+              Slå på det så ser du vad nästa faktura blir, köp för köp
             </p>
             <Button
               variant="outline"
@@ -589,7 +662,7 @@ export default function CCMDashboardPage() {
               onClick={() => user && setCCMEnabled.mutate({ userId: user.id, enabled: true })}
             >
               <CreditCard className="w-4 h-4 mr-2" />
-              Aktivera kreditkortshanteraren
+              Slå på Kreditkort
             </Button>
             <p className="text-xs text-muted-foreground/70 mt-3">
               Kan stängas av under Mer → Funktioner
@@ -605,16 +678,16 @@ export default function CCMDashboardPage() {
     const periods = groupedByCard.get(card.id) || new Map<string, ExpenseWithCategory[]>()
     const unpaid = Array.from(periods.entries())
       .filter(([period]) => !invoiceMap.get(`${card.id}:${period}`)?.paid_at)
-      .reduce((sum, [, exps]) => sum + sumCardExpenses(exps), 0)
+      .reduce((sum, [period, exps]) => sum + invoiceTotal(exps, invoiceMap.get(`${card.id}:${period}`)), 0)
     return { card, unpaid }
   })
   // Without a card, purchases are not on any invoice yet: all of them are unpaid.
   const totalUnpaid = cards.length === 0 ? totalCCM : unpaidByCard.reduce((s, c) => s + c.unpaid, 0)
-  // Earliest payment date among unpaid invoices, for the line on the 3D card
+  // Next payment date among unpaid invoices, for the line on the 3D card
   const nextDue = cards
     .flatMap((card) =>
       Array.from((groupedByCard.get(card.id) || new Map<string, ExpenseWithCategory[]>()).keys())
-        .filter((period) => !invoiceMap.get(`${card.id}:${period}`)?.paid_at)
+        .filter((period) => !invoiceMap.get(`${card.id}:${period}`)?.paid_at && !isOverdue(period, card))
         .map((period) => getInvoicePaymentDate(period, card))
     )
     .sort((a, b) => a.getTime() - b.getTime())[0]
@@ -635,7 +708,7 @@ export default function CCMDashboardPage() {
         <Button variant="ghost" size="icon" onClick={() => router.back()} aria-label="Tillbaka">
           <ArrowLeft className="w-5 h-5" />
         </Button>
-        <h1 className="text-xl font-bold text-hb-cognac">Kreditkortshanterare</h1>
+        <h1 className="text-xl font-bold text-hb-cognac">Kreditkort</h1>
       </motion.div>
 
       {/* Summary Card — alla kort */}
@@ -646,7 +719,7 @@ export default function CCMDashboardPage() {
       >
         <CreditCard3D
           label={cards.length === 1 ? cards[0].name : cards.length > 1 ? 'Alla kort' : 'Kreditkort'}
-          caption={nextDueLabel ? `Obetalt · förfaller ${nextDueLabel}` : 'Obetalt'}
+          caption={nextDueLabel ? `Obetalt · nästa förfaller ${nextDueLabel}` : 'Obetalt'}
           amount={totalUnpaid}
           footerLeft={`${ccmExpenses.length} ${ccmExpenses.length === 1 ? 'utgift' : 'utgifter'}`}
           footerRight={`${formatCurrency(totalCCM)} totalt`}
@@ -725,6 +798,8 @@ export default function CCMDashboardPage() {
                 onEdit={handleEditExpense}
                 onUpdateInvoice={handleUpdateInvoice}
                 onTogglePaid={handleTogglePaid}
+                onMarkPaid={handleMarkPaid}
+                markingPaid={setPeriodPaid.isPending}
               />
             </motion.div>
           ))}
@@ -744,6 +819,20 @@ export default function CCMDashboardPage() {
         <Calendar className="w-3.5 h-3.5" />
         <span>Köp hamnar på standardkortet — byt kort genom att öppna transaktionen</span>
       </div>
+
+      {cards.length > 0 && ccmExpenses.length > 0 && (
+        <Link
+          href="/settings/shortcuts"
+          className="flex items-center gap-3 rounded-2xl bg-card px-4 py-3.5 hover:bg-secondary/40 transition-colors"
+        >
+          <Nfc className="w-5 h-5 text-hb-cognac shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-medium">Få in köpen automatiskt</span>
+            <span className="block text-[12px] text-muted-foreground">Koppla Apple Pay på din iPhone</span>
+          </span>
+          <ChevronDown className="w-4 h-4 text-muted-foreground -rotate-90 shrink-0" />
+        </Link>
+      )}
 
       <UtlaggDialog
         open={groupPurchaseOpen}

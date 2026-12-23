@@ -1,12 +1,14 @@
 'use client'
 
 import { useState, useCallback, useRef } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useDropzone } from 'react-dropzone'
 import { useCategories } from '@/hooks/use-categories'
 import { useCreateExpense, useLatestImportedTransactionDates } from '@/hooks/use-expenses'
 import { useCategoryMappings, findMatchingMapping, incrementMappingHit, useCreateMapping, useUpdateMapping, suggestPatternFromDescription, isLearnablePattern } from '@/hooks/use-category-mappings'
-import { useAssignmentOptions } from '@/hooks/use-assignment-options'
+import { useAssignmentOptions, useDefaultAssignment } from '@/hooks/use-assignment-options'
+import { matchDuplicates, duplicateSearchRange, type DuplicateKind, type SavedExpense } from '@/lib/import/duplicates'
 import { parseHomebaseCsv, getCsvTemplate, type CsvParseResult } from '@/lib/import/csv-parser'
 import { parseBankCsv, parseBankXlsx, isXlsxBuffer, decodeCsvBuffer, type BankParseResult } from '@/lib/import/bank-parsers'
 import { formatCurrency } from '@/lib/utils/formatters'
@@ -25,6 +27,9 @@ import { toast } from 'sonner'
 import { format, formatDistanceToNow } from 'date-fns'
 import { sv } from 'date-fns/locale'
 import { Amount } from '@/components/shared/amount'
+
+/** Batches filled by Apple Pay purchases; they are marked as opened when the review starts. */
+const WALLET_SOURCES = ['amex_auto', 'norwegian_auto', 'card_auto']
 
 type ImportMode = 'homebase' | 'bank' | 'ai'
 type Step = 'choose' | 'upload' | 'preview' | 'importing' | 'done' | 'ai-batches' | 'ai-review'
@@ -45,13 +50,8 @@ interface PreviewRow {
   warnings: string[]
   skip: boolean
   utlagg: UtlaggSplit | null
-  /** Same date, amount and text as an expense already saved: skipped by default. */
-  duplicate?: boolean
-}
-
-/** Key for spotting a row that is already saved: date, amount and text. */
-function duplicateKey(date: string, amount: number, description: string): string {
-  return `${date}|${Math.abs(amount).toFixed(2)}|${description.trim().toLowerCase().replace(/\s+/g, ' ')}`
+  /** Already saved (exact), or looks like a card purchase already saved (similar): skipped by default. */
+  duplicate?: DuplicateKind
 }
 
 export default function ImportPage() {
@@ -65,6 +65,7 @@ export default function ImportPage() {
   const createMapping = useCreateMapping()
   const updateMapping = useUpdateMapping()
   const assignmentOptions = useAssignmentOptions()
+  const defaultAssignment = useDefaultAssignment()
 
   // AI-import hooks
   const { data: batches = [], isLoading: batchesLoading } = useImportBatches()
@@ -74,7 +75,7 @@ export default function ImportPage() {
   const completeAmexBatch = useCompleteAmexBatch()
   const completeBankBatch = useCompleteBankBatch()
 
-  const [mode, setMode] = useState<ImportMode>('bank')
+  const [mode, setMode] = useState<ImportMode>('ai')
   const [step, setStep] = useState<Step>('choose')
   const [bankChoice, setBankChoice] = useState<BankChoice>('auto')
   const [fileName, setFileName] = useState('')
@@ -102,36 +103,33 @@ export default function ImportPage() {
   const categoryByName = new Map(categories.map((c) => [c.name.toLowerCase(), c]))
 
   // Rows already saved (an overlapping bank file, or the same file twice) are
-  // marked and skipped, so nothing is counted twice. Matching is per row: two
-  // identical coffees in the file and one saved marks only one of them.
+  // marked and skipped, so nothing is counted twice (see matchDuplicates).
   const dupCheck = useRef(0)
   async function markDuplicates(rows: PreviewRow[]) {
     if (!user || rows.length === 0) return
     const token = ++dupCheck.current
     const dates = rows.map((r) => r.date).filter(Boolean).sort()
     if (dates.length === 0) return
+    const range = duplicateSearchRange(dates[0], dates[dates.length - 1])
     const { data, error } = await createClient()
       .from('expenses')
-      .select('date, amount, description, group_purchase_total')
+      .select('date, amount, description, bank, group_purchase_total')
       .eq('user_id', user.id)
-      .gte('date', dates[0])
-      .lte('date', dates[dates.length - 1])
+      .gte('date', range.from)
+      .lte('date', range.to)
     if (error || !data || token !== dupCheck.current) return
-    const saved = new Map<string, number>()
-    for (const e of data as { date: string; amount: number; description: string | null; group_purchase_total: number | null }[]) {
-      const key = duplicateKey(e.date, Number(e.group_purchase_total ?? e.amount), e.description ?? '')
-      saved.set(key, (saved.get(key) ?? 0) + 1)
-    }
-    const flags = rows.map((r) => {
-      const key = duplicateKey(r.date, r.amount, r.description)
-      const left = saved.get(key) ?? 0
-      if (left === 0) return false
-      saved.set(key, left - 1)
-      return true
-    })
+    const saved: SavedExpense[] = (
+      data as { date: string; amount: number; description: string | null; bank: string | null; group_purchase_total: number | null }[]
+    ).map((e) => ({
+      date: e.date,
+      amount: Number(e.group_purchase_total ?? e.amount),
+      description: e.description ?? '',
+      bank: e.bank,
+    }))
+    const flags = matchDuplicates(rows, saved)
     if (!flags.some(Boolean)) return
     setPreviewRows((current) =>
-      current === rows ? rows.map((r, i) => (flags[i] ? { ...r, duplicate: true, skip: true } : r)) : current
+      current === rows ? rows.map((r, i) => (flags[i] ? { ...r, duplicate: flags[i], skip: true } : r)) : current
     )
     const count = flags.filter(Boolean).length
     toast.info(count === 1 ? '1 rad finns redan och hoppas över' : `${count} rader finns redan och hoppas över`)
@@ -194,7 +192,7 @@ export default function ImportPage() {
         suggestedCategoryId: match?.category_id ?? null,
         suggestedCategoryName: match?.category?.name ?? null,
         selectedCategoryId: match?.category_id ?? null,
-        costAssignment: match?.cost_assignment ?? 'shared',
+        costAssignment: match?.cost_assignment ?? defaultAssignment,
         mappingId: match?.id ?? null,
         warnings: !match ? ['Ingen automatisk kategorimatchning'] : [],
         skip: false,
@@ -248,7 +246,7 @@ export default function ImportPage() {
       reader.readAsArrayBuffer(file)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, categories, mappings, bankChoice]
+    [mode, categories, mappings, bankChoice, defaultAssignment]
   )
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -307,7 +305,9 @@ export default function ImportPage() {
           await createMapping.mutateAsync({
             pattern: pick.pattern,
             category_id: pick.categoryId,
-            cost_assignment: pick.costAssignment,
+            // Without a partner the rule leaves it open, so it follows the
+            // household default if a partner joins later.
+            cost_assignment: partner === null ? null : pick.costAssignment,
             match_type: 'contains',
             bank: pick.bank,
             priority: 50,
@@ -391,7 +391,9 @@ export default function ImportPage() {
 
   function getMergedRow(row: StagingRow): StagingRow {
     const edits = stagingEdits[row.id] || {}
-    return { ...row, ...edits }
+    const merged = { ...row, ...edits }
+    // Rows prepared as shared have no one to be shared with
+    return partner === null && merged.cost_assignment === 'shared' ? { ...merged, cost_assignment: 'personal' } : merged
   }
 
   function updateStagingEdit(id: number, updates: Partial<StagingRow>) {
@@ -487,7 +489,7 @@ export default function ImportPage() {
         setActiveBatchId(null)
         setStep('done')
         setImportedCount(imported)
-        toast.success(`${imported} utgifter importerade från AI-import`)
+        toast.success(`${imported} utgifter importerade`)
         await learnRules(stagingPicks)
       } catch (error) {
         console.error('Amex import error:', error)
@@ -565,7 +567,7 @@ export default function ImportPage() {
     setActiveBatchId(null)
     setStep('done')
     setImportedCount(imported)
-    toast.success(`${imported} utgifter importerade från AI-import`)
+    toast.success(`${imported} utgifter importerade`)
     if (imported > 0) await learnRules(stagingPicks)
   }
 
@@ -579,6 +581,13 @@ export default function ImportPage() {
   const aiImportableRows = stagingRows.map(getMergedRow).filter((r) => r.selected).length
   const aiTotalAmount = stagingRows.map(getMergedRow).filter((r) => r.selected).reduce((s, r) => s + r.amount, 0)
   const aiUncategorised = stagingRows.map(getMergedRow).filter((r) => r.selected && !r.category_id).length
+
+  const pendingCount = batches.reduce((sum, b) => sum + b.row_count, 0)
+
+  function chooseMode(next: ImportMode) {
+    setMode(next)
+    setStep(next === 'ai' ? 'ai-batches' : 'upload')
+  }
 
   // One back button for the whole flow: steps back within the import,
   // and out to the Mer page from the first step.
@@ -599,7 +608,7 @@ export default function ImportPage() {
     }
   }
   const backLabel =
-    step === 'ai-review' ? 'Alla batchar'
+    step === 'ai-review' ? 'Alla importer'
       : step === 'ai-batches' || step === 'upload' ? 'Byt importläge'
         : step === 'preview' ? 'Välj annan fil'
           : 'Tillbaka'
@@ -626,8 +635,8 @@ export default function ImportPage() {
           </h1>
           <p className="text-sm text-muted-foreground mt-0.5">
             {step === 'ai-batches' || step === 'ai-review'
-              ? 'AI-förbehandlade importer redo att granska'
-              : 'Ladda upp en CSV-fil från din bank eller en färdig Homebase-fil'}
+              ? 'Köp som väntar på att granskas'
+              : step === 'choose' ? 'Välj hur du vill få in dina köp' : 'Ladda upp en CSV-fil från din bank eller en färdig Homebase-fil'}
           </p>
           {(step === 'choose' || step === 'upload') && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -655,37 +664,24 @@ export default function ImportPage() {
       {step === 'choose' && (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-3">
           <ModeCard
-            active={mode === 'bank'}
-            onClick={() => setMode('bank')}
-            title="Rå bankfil"
-            description="Ladda ner CSV från SEB, Swedbank eller Amex, eller Excel från Norwegian. Appen kategoriserar automatiskt med dina sparade regler."
+            onClick={() => chooseMode('ai')}
+            title="Automatisk import"
+            description="Kortköp från Apple Pay och filer som redan är förberedda. Granska och spara med ett tryck."
+            icon="✨"
+            badge={pendingCount > 0 ? `${pendingCount} att granska` : undefined}
+          />
+          <ModeCard
+            onClick={() => chooseMode('bank')}
+            title="Fil från banken"
+            description="CSV från SEB, Swedbank eller Amex, eller Excel från Norwegian. Appen föreslår kategorier med dina sparade regler."
             icon="🏦"
           />
           <ModeCard
-            active={mode === 'homebase'}
-            onClick={() => setMode('homebase')}
+            onClick={() => chooseMode('homebase')}
             title="Homebase-CSV"
             description="Färdig CSV-fil (t.ex. förberedd i Claude-chatten) med kategorier och kostnadsdelning ifyllda."
             icon="📋"
           />
-          <ModeCard
-            active={mode === 'ai'}
-            onClick={() => setMode('ai')}
-            title="AI-import"
-            description="Claude har redan behandlat dina CSV-filer och lagt dem redo här. Granska och spara med ett tryck."
-            icon="✨"
-            badge={batches.length > 0 ? `${batches.length} batch${batches.length > 1 ? 'ar' : ''} redo` : undefined}
-          />
-
-          <button
-            onClick={() => {
-              if (mode === 'ai') setStep('ai-batches')
-              else setStep('upload')
-            }}
-            className="w-full py-3 rounded-full bg-hb-nav text-hb-nav-foreground font-medium text-sm hover:opacity-90 transition-opacity"
-          >
-            Fortsätt
-          </button>
         </motion.div>
       )}
 
@@ -695,17 +691,21 @@ export default function ImportPage() {
           {batchesLoading && (
             <div className="flex items-center justify-center py-12 text-muted-foreground gap-2">
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span className="text-sm">Hämtar batchar…</span>
+              <span className="text-sm">Hämtar köp…</span>
             </div>
           )}
 
           {!batchesLoading && batches.length === 0 && (
             <div className="bg-card rounded-2xl p-8 text-center">
               <Sparkles className="w-8 h-8 text-muted-foreground mx-auto mb-3" />
-              <p className="font-medium text-sm mb-1">Inga AI-importer just nu</p>
+              <p className="font-medium text-sm mb-1">Inget att granska just nu</p>
               <p className="text-xs text-muted-foreground leading-relaxed max-w-xs mx-auto">
-                Ladda upp dina CSV-filer i Claude-chatten så förbehandlar Claude dem och lägger dem redo här.
+                Koppla Apple Pay så kommer kortköpen hit av sig själva, redan med förslag på kategori.
+                Filer som du förbereder i Claude-chatten hamnar också här.
               </p>
+              <Button asChild size="sm" className="mt-4">
+                <Link href="/settings/shortcuts">Koppla Apple Pay</Link>
+              </Button>
             </div>
           )}
 
@@ -714,7 +714,7 @@ export default function ImportPage() {
               key={batch.batch_id}
               batch={batch}
               onOpen={async () => {
-                if ((batch.source === 'amex_auto' || batch.source === 'norwegian_auto') && !batch.opened_at) {
+                if (WALLET_SOURCES.includes(batch.source ?? '') && !batch.opened_at) {
                   await markBatchOpened.mutateAsync(batch.batch_id)
                 }
                 setActiveBatchId(batch.batch_id)
@@ -724,7 +724,7 @@ export default function ImportPage() {
               onPin={() => togglePin.mutate({ batchId: batch.batch_id, pinned: !batch.pinned })}
               onDelete={() => {
                 deleteBatch.mutate(batch.batch_id)
-                toast.success('Batch raderad')
+                toast.success('Importen är raderad')
               }}
             />
           ))}
@@ -899,7 +899,7 @@ export default function ImportPage() {
           <div className="bg-card rounded-2xl p-4 text-xs text-muted-foreground leading-relaxed">
             {mode === 'bank' ? (
               <>
-                <p className="font-medium text-foreground mb-2">Rå bankfil — så funkar det</p>
+                <p className="font-medium text-foreground mb-2">Fil från banken — så funkar det</p>
                 <p>
                   Ladda ner transaktionerna som CSV direkt från din internetbank (Norwegian: Excel-filen). Appen läser
                   varje rad, försöker kategorisera den automatiskt baserat på dina sparade regler,
@@ -1017,7 +1017,7 @@ export default function ImportPage() {
             disabled={importableRows === 0}
             className="w-full py-3 rounded-full bg-hb-nav text-hb-nav-foreground font-medium text-sm hover:opacity-90 transition-opacity disabled:opacity-40"
           >
-            Importera {importableRows} utgifter
+            Importera {importableRows} {importableRows === 1 ? 'utgift' : 'utgifter'}
           </button>
         </motion.div>
       )}
@@ -1138,9 +1138,8 @@ export default function ImportPage() {
 // ---- Sub-components ----
 
 function ModeCard({
-  active, onClick, title, description, icon, badge,
+  onClick, title, description, icon, badge,
 }: {
-  active: boolean
   onClick: () => void
   title: string
   description: string
@@ -1149,16 +1148,14 @@ function ModeCard({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={cn(
-        'w-full bg-card border-2 rounded-2xl p-4 text-left transition-all',
-        active ? 'border-hb-cognac shadow-md' : 'border-border hover:border-hb-cognac/40'
-      )}
+      className="w-full bg-card border-2 border-border rounded-2xl p-4 text-left transition-all hover:border-hb-cognac/40 active:scale-[0.99]"
     >
-      <div className="flex items-start gap-3">
-        <div className="text-2xl flex-shrink-0">{icon}</div>
+      <div className="flex items-center gap-3">
+        <div className="text-2xl flex-shrink-0" aria-hidden="true">{icon}</div>
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="font-serif text-[16px] font-medium tracking-tight">{title}</span>
             {badge && (
               <span className="text-[10px] font-semibold bg-hb-cognac/15 text-hb-cognac-deep px-2 py-0.5 rounded-full">
@@ -1168,14 +1165,20 @@ function ModeCard({
           </div>
           <div className="text-[12px] text-muted-foreground mt-1 leading-relaxed">{description}</div>
         </div>
-        {active && (
-          <div className="w-5 h-5 rounded-full bg-hb-cognac grid place-items-center flex-shrink-0">
-            <CheckCircle2 className="w-3 h-3 text-card" />
-          </div>
-        )}
+        <ChevronRight className="w-4 h-4 text-muted-foreground flex-shrink-0" aria-hidden="true" />
       </div>
     </button>
   )
+}
+
+function batchTitle(batch: StagingBatch): string {
+  switch (batch.source) {
+    case 'amex_auto': return 'Amex'
+    case 'norwegian_auto': return 'Norwegian'
+    case 'card_auto': return 'Kreditkort'
+    case 'bank_auto': return 'SEB/Swedbank'
+    default: return batch.bank || 'Automatisk import'
+  }
 }
 
 function BatchCard({
@@ -1201,7 +1204,7 @@ function BatchCard({
             </div>
             <div className="min-w-0">
               <div className="text-sm font-medium">
-                {batch.source === 'amex_auto' ? 'Amex autoimport' : batch.source === 'norwegian_auto' ? 'Norwegian autoimport' : batch.source === 'bank_auto' ? 'Bankimport (SEB/Swedbank)' : (batch.bank || 'AI-import')} — {batch.row_count} transaktioner
+                {batchTitle(batch)} — {batch.row_count} {batch.row_count === 1 ? 'transaktion' : 'transaktioner'}
               </div>
               <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
                 <Clock className="w-3 h-3" />
@@ -1409,7 +1412,11 @@ function PreviewRowItem({
             {row.date}
             {row.bank && ` · ${row.bank}`}
             {row.onCreditCard && ' · kreditkort'}
-            {row.duplicate && <span className="text-destructive"> · Finns redan</span>}
+            {row.duplicate && (
+              <span className="text-destructive">
+                {row.duplicate === 'exact' ? ' · Finns redan' : ' · Finns troligen redan'}
+              </span>
+            )}
             {row.cardholder && ` · ${row.cardholder}`}
           </div>
         </div>

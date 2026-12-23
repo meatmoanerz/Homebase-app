@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:amex": "node --test tests/amex-parser.test.ts",
+    "test:amex": "node --test tests/*.test.ts",
     "cap:sync": "npx cap sync",
     "cap:ios": "npx cap run ios",
     "cap:open": "npx cap open ios",

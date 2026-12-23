@@ -508,7 +508,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
                 Betald med kreditkort
               </Label>
               <p className="text-xs text-muted-foreground">
-                {defaultCard ? `Registreras på ${defaultCard.name}` : 'Registreras som CCM-utgift'}
+                {defaultCard ? `Registreras på ${defaultCard.name}` : 'Hamnar på kortfakturan'}
               </p>
             </div>
           </div>

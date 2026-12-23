@@ -101,3 +101,10 @@ export function getInitials(firstName: string, lastName?: string): string {
   return first + last
 }
 
+/** Day of the month as spoken in Swedish: 1:a, 2:a, 3:e … 21:a, 22:a, 31:a. */
+export function formatDayOrdinal(day: number | string): string {
+  const n = Number(day)
+  const last = n % 10
+  const teen = n % 100 === 11 || n % 100 === 12
+  return `${n}:${(last === 1 || last === 2) && !teen ? 'a' : 'e'}`
+}

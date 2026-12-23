@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,13 +14,16 @@ import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowRight, ArrowLeft, User, Wallet, Users, Sparkles, Check, Copy, Loader2, Scale,
-  LayoutGrid, Target, Landmark, CreditCard, Receipt, PlusCircle, FileSearch, Home, UtensilsCrossed,
+  LayoutGrid, Target, Smartphone, ChevronDown, Landmark, CreditCard, Receipt, PlusCircle, FileSearch, Home, UtensilsCrossed,
 } from 'lucide-react'
 import { HouseholdModelPicker, GENERIC_MODEL_EXAMPLES } from '@/components/household/household-model-picker'
 import { HOUSEHOLD_MODEL_LABELS, type HouseholdModel } from '@/lib/household/economy'
 import { getCurrentBudgetPeriod } from '@/lib/utils/budget-period'
 import { MODULE_INFO, type OptionalModule } from '@/lib/onboarding/modules'
 import { generateInviteCode as makeInviteCode, INVITE_TTL_MS } from '@/lib/onboarding/invite-code'
+import { InstallGuide } from '@/components/install/install-guide'
+import { useIsInstalled, usePhonePlatform } from '@/hooks/use-installed'
+import { formatDayOrdinal } from '@/lib/utils/formatters'
 import { cn } from '@/lib/utils/cn'
 import type { Database } from '@/types/database'
 
@@ -73,6 +77,9 @@ export default function OnboardingPage() {
   const isCompletingRef = useRef(false)
 
   const router = useRouter()
+  const queryClient = useQueryClient()
+  const installed = useIsInstalled()
+  const phone = usePhonePlatform()
   const supabase = createClient()
 
   const withPartner = partnerChoice === 'invite' || joinedPartner
@@ -278,6 +285,9 @@ export default function OnboardingPage() {
       }
 
       toast.success(`Välkommen, ${firstName}!`)
+      // The profile may be cached from before the answers were saved (opening
+      // the app sends new users here), which would hide the chosen modules.
+      queryClient.clear()
       router.replace(destination)
       router.refresh()
     } catch (error) {
@@ -370,7 +380,7 @@ export default function OnboardingPage() {
                         <SelectContent>
                           {DAYS.map((day) => (
                             <SelectItem key={day} value={day.toString()}>
-                              Den {day}:e
+                              Den {formatDayOrdinal(day)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -555,7 +565,7 @@ export default function OnboardingPage() {
                 {step === 'complete' && (
                   <div className="space-y-4">
                     <ul className="space-y-1.5 text-sm">
-                      <SummaryRow>Lönedag den {salaryDay}:e</SummaryRow>
+                      <SummaryRow>Lönedag den {formatDayOrdinal(salaryDay)}</SummaryRow>
                       {parseFloat(incomeAmount) > 0 && (
                         <SummaryRow>Lön {parseInt(incomeAmount).toLocaleString('sv-SE')} kr</SummaryRow>
                       )}
@@ -566,11 +576,38 @@ export default function OnboardingPage() {
                         <SummaryRow>Tillval: {modules.map((m) => MODULE_INFO[m].label).join(', ')}</SummaryRow>
                       )}
                     </ul>
+                    {phone !== 'other' && !installed && (
+                      <details className="group rounded-xl border border-hb-cognac/30 bg-hb-sage/15">
+                        <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                          <Smartphone className="h-5 w-5 shrink-0 text-hb-cognac" />
+                          <span className="flex-1">
+                            <span className="block text-sm font-medium">Lägg Homebase på hemskärmen</span>
+                            <span className="block text-xs text-muted-foreground">Så öppnas den som en vanlig app</span>
+                          </span>
+                          <ChevronDown className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+                        </summary>
+                        <div className="px-4 pb-4 space-y-3">
+                          <InstallGuide />
+                          <p className="text-[13px] text-muted-foreground">
+                            Välj var du vill börja här nedanför först, så sparas dina svar. Du hittar guiden igen under Mer.
+                          </p>
+                        </div>
+                      </details>
+                    )}
                     <div className="space-y-2.5 pt-2">
+                      {modules.includes('ccm') && (
+                        <ChoiceButton
+                          icon={CreditCard}
+                          title="Lägg till ditt kreditkort"
+                          subtitle="Se vad nästa faktura blir och få in köpen automatiskt"
+                          disabled={loading}
+                          onClick={() => completeOnboarding('/settings/ccm')}
+                        />
+                      )}
                       <ChoiceButton
                         icon={FileSearch}
                         title="Importera från banken"
-                        subtitle="Läs in en CSV-fil från SEB, Swedbank m.fl."
+                        subtitle="Läs in en fil från SEB, Swedbank, Amex eller Norwegian"
                         disabled={loading}
                         onClick={() => completeOnboarding('/import')}
                       />

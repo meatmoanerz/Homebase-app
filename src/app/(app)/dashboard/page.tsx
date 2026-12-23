@@ -45,10 +45,10 @@ export default function DashboardPage() {
   // Auto-setup: Create categories if they don't exist
   useEffect(() => {
     async function ensureSetup() {
-      if (setupDone || !user?.id) return
-      
-      // Check if categories exist
-      if (categories && categories.length > 0) {
+      // Wait for the categories to load; undefined does not mean there are none
+      if (setupDone || !user?.id || !categories) return
+
+      if (categories.length > 0) {
         setSetupDone(true)
         return
       }
@@ -57,8 +57,6 @@ export default function DashboardPage() {
         const { data: { user: authUser } } = await supabase.auth.getUser()
         if (!authUser) return
 
-        console.log('Running auto-setup for user:', authUser.id)
-        
         const response = await fetch('/api/setup-user', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -66,9 +64,6 @@ export default function DashboardPage() {
           body: JSON.stringify({}),
         })
 
-        const result = await response.json()
-        console.log('Auto-setup result:', result)
-        
         if (response.ok) {
           // Refresh categories
           refetchCategories()

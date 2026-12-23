@@ -24,6 +24,8 @@ export function useWalletTokens() {
       const data = await readJson<{ tokens: WalletToken[] }>(await fetch('/api/wallet-tokens', { cache: 'no-store' }))
       return data.tokens
     },
+    // The guide shows the test as done when the user returns from Shortcuts
+    refetchOnWindowFocus: 'always',
   })
 }
 

@@ -12,7 +12,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { LoadingPage } from '@/components/shared/loading-spinner'
-import { formatCurrency } from '@/lib/utils/formatters'
+import { formatCurrency, formatDayOrdinal } from '@/lib/utils/formatters'
 import { motion } from 'framer-motion'
 import { ArrowLeft, Plus, Trash2, Pencil, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -173,7 +173,7 @@ export default function ProfileSettingsPage() {
                 <SelectContent>
                   {[25, 26, 27, 28, 29, 30, 31, 1, 2, 3, 4, 5, 10, 15, 20].map((day) => (
                     <SelectItem key={day} value={day.toString()}>
-                      Den {day}:e
+                      Den {formatDayOrdinal(day)}
                     </SelectItem>
                   ))}
                 </SelectContent>

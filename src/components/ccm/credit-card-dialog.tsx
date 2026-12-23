@@ -25,11 +25,12 @@ import { format } from 'date-fns'
 import { sv } from 'date-fns/locale'
 import { ArrowLeft, ArrowRight, Check, CreditCard as CardIcon, Loader2, Star, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { formatDayOrdinal } from '@/lib/utils/formatters'
 
 const ISSUERS: { value: string; label: string; hint: string; breakDate: number; dueDay: number }[] = [
-  { value: 'Amex', label: 'American Express', hint: 'CSV från Amex', breakDate: 2, dueDay: 27 },
-  { value: 'Norwegian', label: 'Bank Norwegian', hint: 'Excel från Norwegian', breakDate: 15, dueDay: 28 },
-  { value: '', label: 'Annat kort', hint: 'Manuella transaktioner', breakDate: 1, dueDay: 25 },
+  { value: 'Amex', label: 'American Express', hint: 'Apple Pay och CSV-fil', breakDate: 2, dueDay: 27 },
+  { value: 'Norwegian', label: 'Bank Norwegian', hint: 'Apple Pay och Excel-fil', breakDate: 15, dueDay: 28 },
+  { value: '', label: 'Annat kort', hint: 'Apple Pay eller för hand', breakDate: 1, dueDay: 25 },
 ]
 
 interface CreditCardDialogProps {
@@ -79,6 +80,8 @@ function CreditCardDialogBody({
 
   const [step, setStep] = useState(0)
   const [name, setName] = useState(card?.name ?? '')
+  // The suggested name follows the issuer until the user writes their own
+  const [nameEdited, setNameEdited] = useState(isEdit)
   const [issuer, setIssuer] = useState<string>(card?.issuer ?? '')
   const [breakDate, setBreakDate] = useState(String(card?.invoice_break_date ?? 1))
   const [dueDay, setDueDay] = useState(String(card?.due_day ?? 25))
@@ -91,7 +94,7 @@ function CreditCardDialogBody({
     setIssuer(value)
     const preset = ISSUERS.find(i => i.value === value)
     if (!preset) return
-    if (!name.trim() && value) setName(value)
+    if (!nameEdited) setName(value)
     if (!isEdit) {
       setBreakDate(String(preset.breakDate))
       setDueDay(String(preset.dueDay))
@@ -197,7 +200,10 @@ function CreditCardDialogBody({
             <Input
               id="card-name"
               value={name}
-              onChange={e => setName(e.target.value)}
+              onChange={e => {
+                setName(e.target.value)
+                setNameEdited(e.target.value.trim() !== '')
+              }}
               placeholder="t.ex. Amex eller Norwegian"
               maxLength={40}
               autoFocus={!isEdit}
@@ -214,11 +220,11 @@ function CreditCardDialogBody({
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 {Array.from({ length: 28 }, (_, i) => i + 1).map(day => (
-                  <SelectItem key={day} value={String(day)}>Den {day}:e varje månad</SelectItem>
+                  <SelectItem key={day} value={String(day)}>Den {formatDayOrdinal(day)} varje månad</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">Köp från och med detta datum hamnar på nästa faktura</p>
+            <p className="text-xs text-muted-foreground">Första dagen på en ny fakturaperiod. Bryts fakturan vid månadsskiftet väljer du den 1:a.{!isEdit && ' Förslaget stämmer inte för alla, så jämför med din senaste faktura.'}</p>
           </div>
           <div className="space-y-2">
             <Label>Förfallodag</Label>
@@ -226,11 +232,11 @@ function CreditCardDialogBody({
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                  <SelectItem key={day} value={String(day)}>Den {day}:e</SelectItem>
+                  <SelectItem key={day} value={String(day)}>Den {formatDayOrdinal(day)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-xs text-muted-foreground">Styr vilken budgetperiod fakturan hämtas till</p>
+            <p className="text-xs text-muted-foreground">Dagen då fakturan ska vara betald. Den räknas in i budgeten för den perioden</p>
           </div>
           <div className="p-3 rounded-lg bg-hb-sand-deep/20 text-xs text-muted-foreground">
             Exempel: köp {example.from} – {example.to} betalas <span className="font-medium text-foreground">{example.pay}</span>
@@ -243,8 +249,8 @@ function CreditCardDialogBody({
           <div className="p-4 rounded-xl bg-muted/40 space-y-1.5 text-sm">
             <div className="flex justify-between"><span className="text-muted-foreground">Namn</span><span className="font-medium">{name.trim()}</span></div>
             <div className="flex justify-between"><span className="text-muted-foreground">Utgivare</span><span className="font-medium">{ISSUERS.find(i => i.value === issuer)?.label}</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Brytdatum</span><span className="font-medium">Den {breakDate}:e</span></div>
-            <div className="flex justify-between"><span className="text-muted-foreground">Förfallodag</span><span className="font-medium">Den {dueDay}:e</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Brytdatum</span><span className="font-medium">Den {formatDayOrdinal(breakDate)}</span></div>
+            <div className="flex justify-between"><span className="text-muted-foreground">Förfallodag</span><span className="font-medium">Den {formatDayOrdinal(dueDay)}</span></div>
           </div>
 
           <div className="flex items-center justify-between p-4 rounded-xl bg-hb-sand-deep/20">
@@ -252,7 +258,7 @@ function CreditCardDialogBody({
               <Star className="w-5 h-5 text-hb-terracotta" />
               <div>
                 <Label htmlFor="card-default" className="text-sm font-medium">Standardkort</Label>
-                <p className="text-xs text-muted-foreground">CCM-markerade köp hamnar här</p>
+                <p className="text-xs text-muted-foreground">Köp på kreditkort hamnar här om du inte väljer annat</p>
               </div>
             </div>
             <Switch

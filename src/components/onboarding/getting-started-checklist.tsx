@@ -1,6 +1,5 @@
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { Check, ChevronRight, X } from 'lucide-react'
@@ -10,24 +9,11 @@ import { useBudgets } from '@/hooks/use-budgets'
 import { useRecentExpenses } from '@/hooks/use-expenses'
 import { useHasIncomeForCurrentPeriod } from '@/hooks/use-monthly-incomes'
 import { useIntros, useMarkIntroSeen } from '@/hooks/use-modules'
+import { useCreditCards } from '@/hooks/use-credit-cards'
+import { useIsInstalled } from '@/hooks/use-installed'
 import { cn } from '@/lib/utils/cn'
 
 const CHECKLIST_KEY = 'checklist'
-
-function subscribeNoop() {
-  return () => {}
-}
-
-/** True when the app runs from the home screen (PWA) instead of a browser tab. */
-function useIsInstalled() {
-  return useSyncExternalStore(
-    subscribeNoop,
-    () =>
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as Navigator & { standalone?: boolean }).standalone === true,
-    () => true
-  )
-}
 
 interface Item {
   id: string
@@ -50,7 +36,7 @@ export function GettingStartedChecklist() {
   const { data: expenses, isLoading: expensesLoading } = useRecentExpenses(1)
   const { data: hasPeriodIncome } = useHasIncomeForCurrentPeriod()
   const installed = useIsInstalled()
-  const [showInstallHelp, setShowInstallHelp] = useState(false)
+  const { data: cards } = useCreditCards()
 
   if (!user || !ready || hasSeen(CHECKLIST_KEY)) return null
   if (incomesLoading || budgetsLoading || expensesLoading) return null
@@ -63,6 +49,18 @@ export function GettingStartedChecklist() {
       href: '/budget/income',
       done: !!hasPeriodIncome || (incomes ?? []).some((i) => i.user_id === user.id),
     },
+    // Only for those who chose credit cards during onboarding
+    ...(user.ccm_enabled
+      ? [
+          {
+            id: 'card',
+            title: 'Lägg till ditt kreditkort',
+            body: 'Så ser du vad nästa faktura blir',
+            href: '/settings/ccm',
+            done: (cards ?? []).length > 0,
+          },
+        ]
+      : []),
     {
       id: 'expense',
       title: 'Lägg in eller importera utgifter',
@@ -81,6 +79,7 @@ export function GettingStartedChecklist() {
       id: 'install',
       title: 'Lägg Homebase på hemskärmen',
       body: 'Öppnas som en app och kan skicka påminnelser',
+      href: '/settings/install',
       done: installed,
     },
   ]
@@ -134,34 +133,6 @@ export function GettingStartedChecklist() {
             </>
           )
           const rowClass = 'w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-hover transition-colors'
-
-          if (item.id === 'install') {
-            return (
-              <div key={item.id}>
-                <button
-                  type="button"
-                  className={rowClass}
-                  onClick={() => setShowInstallHelp((v) => !v)}
-                  aria-expanded={showInstallHelp}
-                  disabled={item.done}
-                >
-                  {content}
-                </button>
-                {showInstallHelp && !item.done && (
-                  <div className="px-4 pb-3 pl-13 text-[13px] text-muted-foreground space-y-1.5">
-                    <p>
-                      <strong className="text-foreground">iPhone:</strong> öppna Homebase i Safari, tryck på dela-ikonen och
-                      välj &quot;Lägg till på hemskärmen&quot;.
-                    </p>
-                    <p>
-                      <strong className="text-foreground">Android:</strong> öppna menyn (tre prickar) i Chrome och välj
-                      &quot;Installera app&quot;.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )
-          }
 
           return item.done || !item.href ? (
             <div key={item.id} className={rowClass}>

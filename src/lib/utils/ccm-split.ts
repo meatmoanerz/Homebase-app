@@ -104,6 +104,22 @@ export function calculatePaymentSplit(
   }, 0)
 
   const unregisteredDifference = actualInvoiceAmount - registeredTotal
+  // Jämför avrundat till hela kronor — samma precision som visas i UI:t.
+  // Annars kan öres-diffar ge varningen "registrerat X men fakturan är X".
+  const hasWarning =
+    Math.round(registeredTotal) > Math.round(actualInvoiceAmount) && actualInvoiceAmount > 0
+
+  // No partner: the whole invoice is yours, whatever the purchases are marked as
+  if (!partnerId) {
+    return {
+      userAmount: Math.max(registeredTotal, actualInvoiceAmount),
+      partnerAmount: 0,
+      unregisteredDifference: Math.max(0, unregisteredDifference),
+      registeredTotal,
+      actualInvoice: actualInvoiceAmount,
+      hasWarning,
+    }
+  }
 
   // Split unregistered difference 50/50
   const userUnregistered = unregisteredDifference > 0 ? unregisteredDifference / 2 : 0
@@ -115,11 +131,7 @@ export function calculatePaymentSplit(
     unregisteredDifference: Math.max(0, unregisteredDifference),
     registeredTotal,
     actualInvoice: actualInvoiceAmount,
-    // Jämför avrundat till hela kronor — samma precision som visas i UI:t.
-    // Annars kan öres-diffar ge varningen "registrerat X men fakturan är X".
-    hasWarning:
-      Math.round(registeredTotal) > Math.round(actualInvoiceAmount) &&
-      actualInvoiceAmount > 0,
+    hasWarning,
   }
 }
 

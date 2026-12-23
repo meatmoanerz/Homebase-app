@@ -476,7 +476,7 @@ export function TemporaryBudgetExpenseForm({
                   <Label htmlFor="project-is_ccm" className="text-sm font-medium">
                     Betald med kreditkort
                   </Label>
-                  <p className="text-xs text-muted-foreground">Registreras som CCM-utgift</p>
+                  <p className="text-xs text-muted-foreground">Hamnar på kortfakturan</p>
                 </div>
               </div>
               <Switch

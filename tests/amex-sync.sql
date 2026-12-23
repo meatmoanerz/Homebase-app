@@ -6,6 +6,8 @@ DECLARE
   result jsonb;
   n integer;
   category uuid;
+  on_screen bigint[];
+  edits jsonb;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub',u::text,true);
   SELECT id INTO STRICT category FROM public.categories WHERE user_id = u LIMIT 1;
@@ -20,23 +22,31 @@ BEGIN
   IF (result->>'staged')::integer <> 2 THEN RAISE EXCEPTION 'Multiset dedupe failed: %',result; END IF;
   result := public.rebuild_amex_review_batch(u);
   IF (result->>'staged')::integer <> 2 THEN RAISE EXCEPTION 'Repeat rebuild failed'; END IF;
+  SELECT array_agg(id ORDER BY id) INTO on_screen FROM public.import_staging WHERE batch_id = b;
+  SELECT jsonb_agg(jsonb_build_object('id',id,'category_id',NULL,'cost_assignment',cost_assignment,'selected',true))
+    INTO edits FROM public.import_staging WHERE batch_id = b;
   UPDATE public.import_batches SET opened_at = now() WHERE id = b;
   INSERT INTO public.amex_sync_transactions(user_id,fingerprint,transaction_date,description,amount)
     VALUES(u,'__amex_later_test__','2026-09-22','__amex_later_test__',17);
   result := public.rebuild_amex_review_batch(u);
-  IF NOT (result->>'batchLocked')::boolean THEN RAISE EXCEPTION 'Opened batch not locked'; END IF;
-  IF (SELECT count(*) FROM public.import_staging WHERE batch_id=b) <> 2 THEN RAISE EXCEPTION 'Opened rows changed'; END IF;
+  IF (result->>'staged')::integer <> 1 THEN RAISE EXCEPTION 'Later purchase not added to the opened batch: %',result; END IF;
+  IF (SELECT array_agg(id ORDER BY id) FROM public.import_staging WHERE batch_id=b AND description<>'__amex_later_test__')
+    IS DISTINCT FROM on_screen THEN RAISE EXCEPTION 'Opened rows changed'; END IF;
   -- A rejected save must preserve both the batch and the expenses.
   BEGIN
-    PERFORM public.complete_amex_review_batch(b,'[]');
+    PERFORM public.complete_amex_review_batch(b,edits);
     RAISE EXCEPTION 'Expected missing-category error';
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'Category required' THEN RAISE; END IF;
   END;
-  UPDATE public.import_staging SET category_id=category WHERE batch_id=b;
-  n := public.complete_amex_review_batch(b,'[]');
+  SELECT jsonb_agg(value || jsonb_build_object('category_id',category)) INTO edits FROM jsonb_array_elements(edits);
+  n := public.complete_amex_review_batch(b,edits);
   IF n <> 2 THEN RAISE EXCEPTION 'Completion count %',n; END IF;
-  IF public.complete_amex_review_batch(b,'[]') <> 0 THEN RAISE EXCEPTION 'Retry imported twice'; END IF;
+  -- The purchase that came in during the review stays, unsaved, for next time.
+  IF (SELECT count(*) FROM public.import_staging WHERE batch_id=b) <> 1 THEN RAISE EXCEPTION 'Later purchase lost or saved unseen'; END IF;
+  UPDATE public.import_batches SET opened_at = now() WHERE id = b;
+  IF public.complete_amex_review_batch(b,edits) <> 0 THEN RAISE EXCEPTION 'Retry imported twice'; END IF;
+  UPDATE public.import_batches SET opened_at = NULL WHERE id = b;
   IF NOT EXISTS(SELECT 1 FROM public.expenses WHERE user_id=u AND description='__amex_refund_test__' AND amount=-12 AND is_refund AND is_ccm) THEN
     RAISE EXCEPTION 'Refund/CCM failed';
   END IF;

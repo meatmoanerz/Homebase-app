@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
+import { assignmentToSave } from '@/hooks/use-user'
 import type { RecurringExpense, Category } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
 import { toast } from 'sonner'
@@ -67,6 +68,7 @@ export function useCreateRecurringExpense() {
         .from('recurring_expenses')
         .insert({
           ...expense,
+          cost_assignment: assignmentToSave(queryClient, expense.cost_assignment),
           user_id: user.id,
         } as any)
         .select(`

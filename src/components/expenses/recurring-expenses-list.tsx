@@ -13,7 +13,7 @@ import {
 import { useCreateExpense } from '@/hooks/use-expenses'
 import { useCategoriesByType } from '@/hooks/use-categories'
 import { useUser, usePartner } from '@/hooks/use-user'
-import { formatCurrency } from '@/lib/utils/formatters'
+import { formatCurrency, formatDayOrdinal } from '@/lib/utils/formatters'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Trash2,
@@ -175,7 +175,7 @@ export function RecurringExpensesList() {
 
   const getDayDisplay = (day: number) => {
     if (day === 31) return 'Sista dagen'
-    return `Den ${day}:e`
+    return `Den ${formatDayOrdinal(day)}`
   }
 
   const handleRegisterAll = async () => {

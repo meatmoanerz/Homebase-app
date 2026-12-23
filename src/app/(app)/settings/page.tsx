@@ -32,7 +32,7 @@ import {
   Sparkles,
   Receipt,
   Bell,
-  Smartphone,
+  Smartphone, Nfc,
   UtensilsCrossed,
   ShoppingCart
 } from 'lucide-react'
@@ -73,7 +73,8 @@ const menuItems = [
     items: [
       { href: '/settings/partner', label: 'Partner', icon: Users, description: 'Koppla ihop konton' },
       { href: '/settings/notifications', label: 'Notiser', icon: Bell, description: 'Påminnelser för transaktionsimport' },
-      { href: '/settings/shortcuts', label: 'iPhone-genvägar', icon: Smartphone, description: 'Kortköp och kvitton direkt från telefonen' },
+      { href: '/settings/shortcuts', label: 'Koppla Apple Pay', icon: Nfc, description: 'Kortköp och kvitton direkt från din iPhone' },
+      { href: '/settings/install', label: 'Installera appen', icon: Smartphone, description: 'Lägg Homebase på hemskärmen' },
     ]
   },
   {

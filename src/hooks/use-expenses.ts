@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
+import { assignmentToSave } from '@/hooks/use-user'
 import type { Expense, ExpenseWithCategory, Category } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
 import { getBudgetPeriod, getPeriodDates } from '@/lib/utils/budget-period'
@@ -180,6 +181,7 @@ export function useCreateExpense() {
       const { data, error } = await (supabase.from('expenses') as any)
         .insert({
           ...expense,
+          cost_assignment: assignmentToSave(queryClient, expense.cost_assignment),
           user_id: user.id,
         })
         .select(`
@@ -222,7 +224,7 @@ export function useCreateExpense() {
         amount: newExpense.amount,
         description: newExpense.description,
         date: newExpense.date || format(new Date(), 'yyyy-MM-dd'),
-        cost_assignment: newExpense.cost_assignment || 'shared',
+        cost_assignment: assignmentToSave(queryClient, newExpense.cost_assignment || 'shared'),
         assigned_to: newExpense.assigned_to || null,
         is_recurring: newExpense.is_recurring || false,
         recurring_expense_id: newExpense.recurring_expense_id || null,

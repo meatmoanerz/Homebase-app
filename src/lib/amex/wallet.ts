@@ -78,3 +78,29 @@ export function normalizeMerchant(raw: unknown): string | null {
   const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 200)
   return cleaned || null
 }
+
+/** Bank value for cards without their own integration (issuer "Annat kort"). */
+export const OTHER_CARD_BANK = 'Kreditkort'
+
+function issuerBank(issuer: string | null | undefined): string {
+  if (issuer === 'Amex' || issuer === 'Norwegian') return issuer
+  return OTHER_CARD_BANK
+}
+
+/**
+ * Which card a Wallet purchase belongs to, from the card name the shortcut
+ * sends ("American Express Gold") and the cards the user has added. Decides
+ * expenses.bank, which in turn picks the credit card.
+ */
+export function resolveWalletBank(
+  cardName: unknown,
+  cards: { issuer: string | null; is_default: boolean }[]
+): string {
+  const name = typeof cardName === 'string' ? cardName.trim() : ''
+  if (/amex|american\s*express/i.test(name)) return 'Amex'
+  if (/norwegian/i.test(name)) return 'Norwegian'
+  // A name we don't recognise is one of the user's other cards, if there is one.
+  if (name && cards.some((c) => issuerBank(c.issuer) === OTHER_CARD_BANK)) return OTHER_CARD_BANK
+  const fallback = cards.find((c) => c.is_default) ?? cards[0]
+  return fallback ? issuerBank(fallback.issuer) : OTHER_CARD_BANK
+}
