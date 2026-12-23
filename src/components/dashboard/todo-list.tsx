@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { Inbox, Banknote, Wallet, ChevronRight } from 'lucide-react'
+import { Inbox, Banknote, Wallet, ChevronRight, CalendarClock, Gauge } from 'lucide-react'
 import { useNotifications, type NotificationKind } from '@/hooks/use-notifications'
 import { cn } from '@/lib/utils/cn'
 
@@ -9,6 +9,8 @@ const KIND_ICON: Record<NotificationKind, typeof Inbox> = {
   import: Inbox,
   income: Banknote,
   budget: Wallet,
+  invoice: CalendarClock,
+  pace: Gauge,
 }
 
 /** "Att göra" on the overview — the same items as the notification bell. */

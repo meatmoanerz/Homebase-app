@@ -1,6 +1,6 @@
 # 07 — Lansering: kvar att göra
 
-Senast uppdaterad: 2026-11-01
+Senast uppdaterad: 2026-12-23
 
 Checklista inför att Homebase släpps till nya användare. Bocka av och ta bort
 rader när de är klara. Gjort hittills: säkrare partnerkoppling och
@@ -36,8 +36,8 @@ självbetjänade nycklar för iPhone-genvägarna (grenen `lansering-onboarding`)
 
 ## Senare
 
-- [ ] Kortgenvägen för vanliga betalkort (i dag bara Amex och Norwegian, och
-      köpen sparas som kreditkortsköp). Kräver ändringar i
+- [ ] Kortgenvägen för vanliga betalkort (i dag alla kreditkort, och köpen
+      sparas alltid som kreditkortsköp). Kräver ändringar i
       `amex_sync_transactions` och `rebuild_wallet_review_batch`.
 - [ ] Premium: behörighetstabell, Stripe och mätning av AI-användning.
 - [ ] AI-import av CSV i appen för premium. Personuppgiftsbiträdesavtal med

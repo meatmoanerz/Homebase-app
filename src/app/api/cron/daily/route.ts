@@ -3,6 +3,8 @@ import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import webpush from 'web-push'
 import { VAPID_PUBLIC_KEY } from '@/lib/push/client'
 import { isCronAuthorized } from '@/lib/cron-auth'
+import { sendPushes } from '@/lib/push/send'
+import { sendInvoiceReminders } from '@/lib/ccm/invoice-reminders'
 
 
 /**
@@ -10,6 +12,7 @@ import { isCronAuthorized } from '@/lib/cron-auth'
  * 1. Keepalive-ping so the Supabase free-tier project is never paused.
  * 2. Send import-reminder push notifications to users whose chosen
  *    weekday (Europe/Stockholm) is today and have reminders enabled.
+ * 3. Send a push with the amount for card invoices that are due in a few days.
  *
  * Requires SUPABASE_SERVICE_ROLE_KEY (to read all users' settings/subscriptions)
  * and VAPID_PRIVATE_KEY for sending pushes. The keepalive part works with the
@@ -78,29 +81,15 @@ export async function GET(request: NextRequest) {
         if (subsError) {
           reminderResult = { reminders: 'failed', reminder_error: subsError.message }
         } else {
-          const payload = JSON.stringify({
+          const payload = {
             title: 'Dags att importera transaktioner 💳',
             body: 'Ladda upp veckans banktransaktioner så håller du budgeten uppdaterad.',
             url: '/import',
-          })
-
-          for (const sub of subscriptions || []) {
-            try {
-              await webpush.sendNotification(
-                { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-                payload
-              )
-              sent++
-            } catch (err) {
-              const statusCode = (err as { statusCode?: number })?.statusCode
-              if (statusCode === 404 || statusCode === 410) {
-                await admin.from('push_subscriptions').delete().eq('id', sub.id)
-                removed++
-              } else {
-                console.error('[Daily] Push send failed:', err)
-              }
-            }
           }
+
+          const result = await sendPushes(admin, subscriptions || [], () => payload)
+          sent = result.sent
+          removed = result.removed
         }
       }
 
@@ -111,6 +100,14 @@ export async function GET(request: NextRequest) {
           expired_removed: removed,
         }
       }
+    }
+
+    // Independent of the above: one failing must not stop the other
+    try {
+      reminderResult.invoice_reminders = await sendInvoiceReminders(admin)
+    } catch (err) {
+      console.error('[Daily] Invoice reminders failed:', err)
+      reminderResult.invoice_reminders = 'failed'
     }
   } else {
     reminderResult = {

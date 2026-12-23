@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useUser, usePartner, usePartnerConnection } from '@/hooks/use-user'
 import { createClient } from '@/lib/supabase/client'
@@ -13,9 +13,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { LoadingPage } from '@/components/shared/loading-spinner'
 import { HouseholdEconomySettings } from '@/components/household/household-economy-settings'
 import { getInitials } from '@/lib/utils/formatters'
-import { generateInviteCode as makeInviteCode, INVITE_TTL_MS } from '@/lib/onboarding/invite-code'
+import { inviteErrorText, joinInvite, offersTakeover, previewInvite, type InvitePreview } from '@/lib/household/invite'
+import { isManagedPerson, isTransferComplete, type Transfer } from '@/lib/household/person'
+import { useAddHouseholdPerson } from '@/hooks/use-household-person'
+import { AddPersonFields } from '@/components/household/add-person-fields'
+import { ManagedPersonCard } from '@/components/household/managed-person-card'
+import { InviteCodeCard } from '@/components/household/invite-code-card'
+import { TakeoverChoice } from '@/components/household/takeover-choice'
 import { motion } from 'framer-motion'
-import { ArrowLeft, Users, Copy, UserPlus, Check, LinkIcon, AlertCircle, Unlink, Calendar } from 'lucide-react'
+import { ArrowLeft, Users, UserPlus, Check, AlertCircle, Unlink, Calendar } from 'lucide-react'
 import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { sv } from 'date-fns/locale'
@@ -31,66 +37,33 @@ export default function PartnerSettingsPage() {
   const { data: connection, refetch: refetchConnection } = usePartnerConnection()
   
   const [inviteCode, setInviteCode] = useState('')
-  const [generatedCode, setGeneratedCode] = useState('')
+  const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null)
+  const [personName, setPersonName] = useState('')
+  const [personTransfer, setPersonTransfer] = useState<Transfer>({ mode: 'all', from: null })
+  const addPerson = useAddHouseholdPerson()
   const [joining, setJoining] = useState(false)
   const [error, setError] = useState('')
   const [showDisconnectDialog, setShowDisconnectDialog] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
 
-  // Check for existing pending invite on mount
-  useEffect(() => {
-    async function checkExistingInvite() {
-      if (!user) return
-      
-      const { data } = await supabase
-        .from('partner_connections')
-        .select('invite_code, expires_at')
-        .eq('initiated_by', user.id)
-        .eq('status', 'pending')
-        .gt('expires_at', new Date().toISOString())
-        .maybeSingle()
-
-      const typedData = data as { invite_code: string; expires_at: string } | null
-      if (typedData?.invite_code) {
-        setGeneratedCode(typedData.invite_code)
-      }
-    }
-    checkExistingInvite()
-  }, [user, supabase])
-
   if (userLoading || partnerLoading) {
     return <LoadingPage />
   }
 
-  async function generateInviteCode() {
+  async function join(takeOver: boolean) {
     if (!user) return
+    setJoining(true)
     setError('')
-    
-    const code = makeInviteCode()
-    
-    // Delete any existing pending invites first
-    await supabase
-      .from('partner_connections')
-      .delete()
-      .eq('initiated_by', user.id)
-      .eq('status', 'pending')
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { error } = await (supabase as any).from('partner_connections').insert({
-      user1_id: user.id,
-      user2_id: user.id,
-      initiated_by: user.id,
-      invite_code: code,
-      status: 'pending',
-      expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
-    })
-
-    if (error) {
-      console.error('Error creating invite:', error)
-      toast.error('Kunde inte skapa inbjudan')
-    } else {
-      setGeneratedCode(code)
-      toast.success('Inbjudningskod skapad!')
+    try {
+      const { movedExpenses } = await joinInvite(supabase, inviteCode, user.id, takeOver)
+      toast.success(movedExpenses > 0 ? `Ni är ihopkopplade och ${movedExpenses} köp är dina` : 'Ni är nu ihopkopplade!')
+      // Who owns what may have changed everywhere, not only here
+      await queryClient.invalidateQueries()
+    } catch (err) {
+      setError(inviteErrorText((err as Error).message))
+    } finally {
+      setInvitePreview(null)
+      setJoining(false)
     }
   }
 
@@ -98,57 +71,18 @@ export default function PartnerSettingsPage() {
     if (!user || !inviteCode) return
     setJoining(true)
     setError('')
-
-    const codeToCheck = inviteCode.toUpperCase().trim()
-
     try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { data, error: rpcError } = await (supabase as any)
-        .rpc('join_partner_connection', {
-          p_invite_code: codeToCheck,
-          p_user_id: user.id
-        })
-
-      console.log('Join result:', data, 'Error:', rpcError)
-
-      if (rpcError) {
-        console.error('RPC error:', rpcError)
-        setError('Kunde inte gå med. Försök igen.')
+      const preview = await previewInvite(supabase, inviteCode)
+      if (offersTakeover(preview)) {
+        setInvitePreview(preview)
         setJoining(false)
-        return
+      } else {
+        await join(true)
       }
-
-      if (!data.success) {
-        switch (data.error) {
-          case 'invalid_or_expired_code':
-            setError('Ogiltig eller utgången kod')
-            break
-          case 'cannot_join_own_invite':
-            setError('Du kan inte gå med i din egen inbjudan')
-            break
-          case 'already_connected':
-            setError('Du är redan kopplad med en partner')
-            break
-          default:
-            setError('Kunde inte gå med. Försök igen.')
-        }
-        setJoining(false)
-        return
-      }
-
-      toast.success('Du är nu kopplad med din partner! 🎉')
-      
-      // Refresh all data
-      await refetchPartner()
-      await refetchConnection()
-      queryClient.invalidateQueries({ queryKey: ['partner'] })
-      queryClient.invalidateQueries({ queryKey: ['partner-connection'] })
     } catch (err) {
-      console.error('Join error:', err)
-      setError('Ett fel uppstod. Försök igen.')
+      setError(inviteErrorText((err as Error).message))
+      setJoining(false)
     }
-    
-    setJoining(false)
   }
 
   async function disconnectPartner() {
@@ -166,14 +100,13 @@ export default function PartnerSettingsPage() {
         console.error('Disconnect error:', error)
         toast.error('Kunde inte koppla från')
       } else {
-        toast.success('Du har kopplat från din partner')
+        toast.success(managed ? `${partner?.first_name} är borttagen` : 'Du har kopplat från din partner')
         setShowDisconnectDialog(false)
         
         // Refresh data
         await refetchPartner()
         await refetchConnection()
-        queryClient.invalidateQueries({ queryKey: ['partner'] })
-        queryClient.invalidateQueries({ queryKey: ['partner-connection'] })
+        await queryClient.invalidateQueries()
       }
     } catch (err) {
       console.error('Disconnect error:', err)
@@ -181,6 +114,12 @@ export default function PartnerSettingsPage() {
     }
 
     setDisconnecting(false)
+  }
+
+  const managed = isManagedPerson(partner)
+  const savedTransfer: Transfer = {
+    mode: connection?.transfer_mode ?? 'all',
+    from: connection?.transfer_from ?? null,
   }
 
   const connectedSince = connection?.created_at 
@@ -224,6 +163,18 @@ export default function PartnerSettingsPage() {
           transition={{ delay: 0.1 }}
           className="space-y-4"
         >
+          {managed ? (
+            <>
+              <ManagedPersonCard key={partner.first_name} name={partner.first_name} />
+              <InviteCodeCard
+                userId={user!.id}
+                title={`Har ${partner.first_name} skaffat konto?`}
+                description={`Skapa en kod. När ${partner.first_name} anger den i sin app kopplas ni ihop och kontot tar platsen här.`}
+                personName={partner.first_name}
+                initialTransfer={savedTransfer}
+              />
+            </>
+          ) : (
           <Card className="border-0 shadow-sm">
             <CardHeader className="pb-2">
               <CardTitle className="text-base flex items-center gap-2">
@@ -275,6 +226,7 @@ export default function PartnerSettingsPage() {
               </div>
             </CardContent>
           </Card>
+          )}
 
           <HouseholdEconomySettings />
 
@@ -287,7 +239,7 @@ export default function PartnerSettingsPage() {
                 onClick={() => setShowDisconnectDialog(true)}
               >
                 <Unlink className="w-4 h-4 mr-2" />
-                Koppla från partner
+                {managed ? `Ta bort ${partner.first_name}` : 'Koppla från partner'}
               </Button>
             </CardContent>
           </Card>
@@ -300,45 +252,40 @@ export default function PartnerSettingsPage() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.1 }}
           >
+            <InviteCodeCard
+              userId={user!.id}
+              title="Bjud in partner"
+              description="Skicka koden till din partner, som anger den när hen skapat sitt konto."
+              initialTransfer={{ mode: 'joined', from: null }}
+            />
+          </motion.div>
+
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.15 }}
+          >
             <Card className="border-0 shadow-sm">
               <CardHeader>
                 <CardTitle className="text-base flex items-center gap-2">
-                  <LinkIcon className="w-5 h-5" />
-                  Bjud in partner
+                  <UserPlus className="w-5 h-5" />
+                  Lägg till någon utan konto
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                {!generatedCode ? (
-                  <Button onClick={generateInviteCode} className="w-full">
-                    <UserPlus className="w-4 h-4 mr-2" />
-                    Generera inbjudningskod
-                  </Button>
-                ) : (
-                  <div className="p-4 bg-hb-sage/20 rounded-xl text-center">
-                    <p className="text-sm text-muted-foreground mb-2">Din inbjudningskod:</p>
-                    <div className="flex items-center justify-center gap-2">
-                      <span className="text-2xl font-bold tracking-widest text-hb-cognac">
-                        {generatedCode}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => {
-                          navigator.clipboard.writeText(generatedCode)
-                          toast.success('Kod kopierad!')
-                        }}
-                      >
-                        <Copy className="h-4 w-4" />
-                      </Button>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2">
-                      Giltig i 24 timmar
-                    </p>
-                  </div>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  Skicka koden till din partner så kan hen gå med i ditt konto.
-                </p>
+                <AddPersonFields
+                  name={personName}
+                  onNameChange={setPersonName}
+                  transfer={personTransfer}
+                  onTransferChange={setPersonTransfer}
+                />
+                <Button
+                  className="w-full"
+                  disabled={!personName.trim() || !isTransferComplete(personTransfer) || addPerson.isPending}
+                  onClick={() => addPerson.mutate({ firstName: personName, transfer: personTransfer })}
+                >
+                  {addPerson.isPending ? 'Lägger till...' : personName.trim() ? `Lägg till ${personName.trim()}` : 'Lägg till'}
+                </Button>
               </CardContent>
             </Card>
           </motion.div>
@@ -353,27 +300,33 @@ export default function PartnerSettingsPage() {
                 <CardTitle className="text-base">Har du fått en kod?</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="inviteCode">Ange kod</Label>
-                  <Input
-                    id="inviteCode"
-                    placeholder="ABC123"
-                    value={inviteCode}
-                    onChange={(e) => {
-                      setInviteCode(e.target.value.toUpperCase())
-                      setError('')
-                    }}
-                    className="text-center text-lg tracking-widest"
-                    maxLength={6}
-                  />
-                </div>
-                <Button 
-                  onClick={joinWithCode} 
-                  disabled={!inviteCode || inviteCode.length < 6 || joining}
-                  className="w-full"
-                >
-                  {joining ? 'Går med...' : 'Gå med'}
-                </Button>
+                {invitePreview ? (
+                  <TakeoverChoice preview={invitePreview} pending={joining} onChoose={join} />
+                ) : (
+                  <>
+                    <div className="space-y-2">
+                      <Label htmlFor="inviteCode">Ange kod</Label>
+                      <Input
+                        id="inviteCode"
+                        placeholder="ABC123"
+                        value={inviteCode}
+                        onChange={(e) => {
+                          setInviteCode(e.target.value.toUpperCase())
+                          setError('')
+                        }}
+                        className="text-center text-lg tracking-widest"
+                        maxLength={6}
+                      />
+                    </div>
+                    <Button 
+                      onClick={joinWithCode} 
+                      disabled={!inviteCode || inviteCode.length < 6 || joining}
+                      className="w-full"
+                    >
+                      {joining ? 'Går med...' : 'Gå med'}
+                    </Button>
+                  </>
+                )}
               </CardContent>
             </Card>
           </motion.div>
@@ -410,17 +363,26 @@ export default function PartnerSettingsPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertCircle className="w-5 h-5" />
-              Koppla från partner?
+              {managed ? `Ta bort ${partner?.first_name}?` : 'Koppla från partner?'}
             </DialogTitle>
             <DialogDescription className="pt-2">
-              Är du säker på att du vill koppla från {partner?.first_name}? 
-              <br /><br />
-              <strong>Detta innebär att:</strong>
-              <ul className="list-disc list-inside mt-2 space-y-1">
-                <li>Ni slutar dela utgifter</li>
-                <li>Gemensamma budgetar separeras</li>
-                <li>Båda måste bjuda in varandra igen för att koppla ihop på nytt</li>
-              </ul>
+              {managed ? (
+                <>
+                  Dina köp och budgetar finns kvar. {partner?.first_name}s inkomster och del av kostnaderna slutar
+                  räknas. Lägger du till {partner?.first_name} igen med samma namn kommer allt tillbaka.
+                </>
+              ) : (
+                <>
+                  Är du säker på att du vill koppla från {partner?.first_name}? 
+                  <br /><br />
+                  <strong>Detta innebär att:</strong>
+                  <ul className="list-disc list-inside mt-2 space-y-1">
+                    <li>Ni slutar dela utgifter</li>
+                    <li>Gemensamma budgetar separeras</li>
+                    <li>Båda måste bjuda in varandra igen för att koppla ihop på nytt</li>
+                  </ul>
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-0">
@@ -436,7 +398,7 @@ export default function PartnerSettingsPage() {
               onClick={disconnectPartner}
               disabled={disconnecting}
             >
-              {disconnecting ? 'Kopplar från...' : 'Ja, koppla från'}
+              {managed ? (disconnecting ? 'Tar bort...' : 'Ta bort') : disconnecting ? 'Kopplar från...' : 'Ja, koppla från'}
             </Button>
           </DialogFooter>
         </DialogContent>

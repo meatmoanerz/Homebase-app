@@ -7,6 +7,23 @@ Nyast överst. Format: `## ÅÅÅÅ-MM-DD — rubrik` + en till tre rader om vad
 
 ---
 
+## 2026-12-23 — Person utan konto och fler hjälpmedel för kreditkort
+
+- Lägg till någon i hushållet som inte har konto (onboarding och Mer ›
+  Partner). Skaffar personen konto senare kan hen ta över sina köp: allt, från
+  ett datum eller bara det nya. Migration `20261224120000_person_without_account`.
+- Kreditkort: påminnelse med belopp tre dagar före förfallodagen, varning när
+  kortköpen går fortare än budgeten, avstämning mot en fil från banken och
+  filimport för andra kort än Amex och Norwegian.
+
+## 2026-12-23 — Apple Pay för alla kreditkort och enklare import
+
+- Kopplingen för Apple Pay fungerar för alla kreditkort med en personlig nyckel
+  per användare, se `02-csv-import.md`. Migration
+  `20261223120000_wallet_any_card_and_open_review`.
+- "AI-import" heter nu "Automatisk import" och ligger överst. Ett tryck räcker
+  för att välja typ av import. Ny guide för att lägga appen på hemskärmen.
+
 ## 2026-11-17 — Testkonton dokumenterade
 
 - Ny `11-testkonton.md`: de två testkontona, lokal start mot live-DB,

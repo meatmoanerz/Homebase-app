@@ -7,6 +7,7 @@ export interface NotificationSettings {
   user_id: string
   import_reminder_enabled: boolean
   import_reminder_day: number // 0 = söndag (JS getDay-konvention)
+  invoice_reminder_enabled: boolean
   updated_at: string
 }
 
@@ -37,7 +38,7 @@ export function useSaveNotificationSettings() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (settings: { import_reminder_enabled: boolean; import_reminder_day: number }) => {
+    mutationFn: async (settings: Pick<NotificationSettings, 'import_reminder_enabled' | 'import_reminder_day' | 'invoice_reminder_enabled'>) => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Not authenticated')
 
@@ -49,6 +50,7 @@ export function useSaveNotificationSettings() {
             user_id: user.id,
             import_reminder_enabled: settings.import_reminder_enabled,
             import_reminder_day: settings.import_reminder_day,
+            invoice_reminder_enabled: settings.invoice_reminder_enabled,
             updated_at: new Date().toISOString(),
           },
           { onConflict: 'user_id' }

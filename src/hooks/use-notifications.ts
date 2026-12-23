@@ -6,9 +6,12 @@ import { useUser } from '@/hooks/use-user'
 import { useImportBatches, type StagingBatch } from '@/hooks/use-import-staging'
 import { useHasIncomeForCurrentPeriod } from '@/hooks/use-monthly-incomes'
 import { useBudgetByPeriod } from '@/hooks/use-budgets'
+import { useCardAlerts } from '@/hooks/use-card-alerts'
+import { invoiceReminderText } from '@/lib/ccm/upcoming'
+import { cardPaceText } from '@/lib/ccm/pace'
 import { getCurrentBudgetPeriod, formatPeriodDisplay } from '@/lib/utils/budget-period'
 
-export type NotificationKind = 'import' | 'income' | 'budget'
+export type NotificationKind = 'import' | 'income' | 'budget' | 'invoice' | 'pace'
 
 export interface AppNotification {
   /** Stable while the underlying state is unchanged; a new id re-notifies. */
@@ -75,6 +78,7 @@ export function useNotifications() {
   const { data: batches = [] } = useImportBatches()
   const { data: hasIncome } = useHasIncomeForCurrentPeriod()
   const { data: budget, isSuccess: budgetLoaded } = useBudgetByPeriod(current.period)
+  const { upcoming, pace } = useCardAlerts()
   const seen = useSeenNotifications((s) => s.seen)
 
   const notifications: AppNotification[] = batches
@@ -102,6 +106,28 @@ export function useNotifications() {
       title: `Ingen budget för ${periodName}`,
       body: 'Skapa en budget för att följa perioden mot plan.',
       href: `/budget/new?period=${current.period}`,
+      at: periodStart,
+    })
+  }
+
+  for (const invoice of upcoming) {
+    notifications.push({
+      id: `invoice:${invoice.card.id}:${invoice.period}`,
+      kind: 'invoice',
+      ...invoiceReminderText(invoice),
+      href: '/settings/ccm',
+      at: new Date().toISOString(),
+      urgent: invoice.daysLeft <= 1,
+    })
+  }
+
+  if (pace) {
+    notifications.push({
+      // Notifies once when ahead and once more if the budget is passed
+      id: `pace:${current.period}:${pace.status}`,
+      kind: 'pace',
+      ...cardPaceText(pace),
+      href: '/settings/ccm',
       at: periodStart,
     })
   }

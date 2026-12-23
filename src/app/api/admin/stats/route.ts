@@ -53,12 +53,14 @@ export async function GET(request: Request) {
       // Total users
       supabase
         .from('profiles')
-        .select('*', { count: 'exact', head: true }),
+        .select('*', { count: 'exact', head: true })
+        .is('managed_by', null),
 
       // New users in period
       supabase
         .from('profiles')
         .select('*', { count: 'exact', head: true })
+        .is('managed_by', null)
         .gte('created_at', startDateStr),
 
       // Active users (created expense in last 30 days)
@@ -83,12 +85,14 @@ export async function GET(request: Request) {
       supabase
         .from('profiles')
         .select('*', { count: 'exact', head: true })
+        .is('managed_by', null)
         .eq('ccm_enabled', true),
 
       // Users who completed onboarding
       supabase
         .from('profiles')
         .select('*', { count: 'exact', head: true })
+        .is('managed_by', null)
         .eq('onboarding_completed', true),
 
       // Expenses aggregated by date for chart

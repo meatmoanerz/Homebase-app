@@ -1,6 +1,6 @@
 import { format } from 'date-fns'
 import type { ExpenseWithCategory } from '@/types'
-import { getInvoicePeriod } from '@/hooks/use-expenses'
+import { getInvoicePeriod } from '@/lib/utils/invoice-period'
 import { getBudgetPeriod } from '@/lib/utils/budget-period'
 import { calculatePaymentSplit } from '@/lib/utils/ccm-split'
 

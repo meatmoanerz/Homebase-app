@@ -30,7 +30,7 @@ import { formatDayOrdinal } from '@/lib/utils/formatters'
 const ISSUERS: { value: string; label: string; hint: string; breakDate: number; dueDay: number }[] = [
   { value: 'Amex', label: 'American Express', hint: 'Apple Pay och CSV-fil', breakDate: 2, dueDay: 27 },
   { value: 'Norwegian', label: 'Bank Norwegian', hint: 'Apple Pay och Excel-fil', breakDate: 15, dueDay: 28 },
-  { value: '', label: 'Annat kort', hint: 'Apple Pay eller för hand', breakDate: 1, dueDay: 25 },
+  { value: '', label: 'Annat kort', hint: 'Apple Pay och fil från banken', breakDate: 1, dueDay: 25 },
 ]
 
 interface CreditCardDialogProps {

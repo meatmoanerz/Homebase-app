@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { motion } from 'framer-motion'
-import { ArrowLeft, Bell, BellRing, Smartphone, Send, Loader2, Info } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarClock, BellRing, Smartphone, Send, Loader2, Info } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNotificationSettings, useSaveNotificationSettings } from '@/hooks/use-notification-settings'
+import { INVOICE_REMINDER_DAYS } from '@/lib/ccm/upcoming'
+import { useUser } from '@/hooks/use-user'
 import {
   pushSupported,
   enablePushOnThisDevice,
@@ -29,6 +31,7 @@ const WEEKDAYS = [
 
 export default function NotificationSettingsPage() {
   const router = useRouter()
+  const { data: user } = useUser()
   const { data: settings, isLoading } = useNotificationSettings()
   const saveSettings = useSaveNotificationSettings()
 
@@ -44,6 +47,8 @@ export default function NotificationSettingsPage() {
 
   const reminderEnabled = settings?.import_reminder_enabled ?? false
   const reminderDay = settings?.import_reminder_day ?? 0
+  // On until it is turned off, like the column default
+  const invoiceReminder = settings?.invoice_reminder_enabled ?? true
 
   const handleToggleDevice = async () => {
     setDeviceBusy(true)
@@ -73,6 +78,7 @@ export default function NotificationSettingsPage() {
       await saveSettings.mutateAsync({
         import_reminder_enabled: enabled,
         import_reminder_day: reminderDay,
+        invoice_reminder_enabled: invoiceReminder,
       })
       toast.success(enabled ? 'Importpåminnelser på' : 'Importpåminnelser av')
     } catch {
@@ -85,8 +91,22 @@ export default function NotificationSettingsPage() {
       await saveSettings.mutateAsync({
         import_reminder_enabled: reminderEnabled,
         import_reminder_day: parseInt(day, 10),
+        invoice_reminder_enabled: invoiceReminder,
       })
       toast.success('Påminnelsedag sparad')
+    } catch {
+      toast.error('Kunde inte spara')
+    }
+  }
+
+  const handleToggleInvoiceReminder = async (enabled: boolean) => {
+    try {
+      await saveSettings.mutateAsync({
+        import_reminder_enabled: reminderEnabled,
+        import_reminder_day: reminderDay,
+        invoice_reminder_enabled: enabled,
+      })
+      toast.success(enabled ? 'Fakturapåminnelser på' : 'Fakturapåminnelser av')
     } catch {
       toast.error('Kunde inte spara')
     }
@@ -122,7 +142,7 @@ export default function NotificationSettingsPage() {
         </Button>
         <div>
           <h1 className="text-2xl font-bold text-hb-cognac">Notiser</h1>
-          <p className="text-sm text-muted-foreground">Påminnelser för transaktionsimport</p>
+          <p className="text-sm text-muted-foreground">Påminnelser om fakturor och import</p>
         </div>
       </motion.div>
 
@@ -226,6 +246,35 @@ export default function NotificationSettingsPage() {
           )}
         </Card>
       </motion.div>
+
+      {/* Invoice reminder */}
+      {user?.ccm_enabled && (
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.15 }}>
+          <Card className="border-0 shadow-sm">
+            <CardHeader>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-full bg-hb-amber/15 flex items-center justify-center shrink-0">
+                    <CalendarClock className="w-4 h-4 text-hb-amber" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-sm font-medium">Fakturapåminnelse</CardTitle>
+                    <CardDescription className="text-xs">
+                      Kortfakturans belopp, {INVOICE_REMINDER_DAYS} dagar innan den förfaller
+                    </CardDescription>
+                  </div>
+                </div>
+                <Switch
+                  aria-label="Fakturapåminnelse"
+                  checked={invoiceReminder}
+                  disabled={isLoading || saveSettings.isPending}
+                  onCheckedChange={handleToggleInvoiceReminder}
+                />
+              </div>
+            </CardHeader>
+          </Card>
+        </motion.div>
+      )}
     </div>
   )
 }

@@ -41,8 +41,19 @@ function daysApart(a: string, b: string): number {
  *   file ("ICA MAXI LINDHAGEN STOCKHOLM").
  */
 export function matchDuplicates(rows: DuplicateRow[], saved: SavedExpense[]): DuplicateKind[] {
-  const left = saved.map((s) => ({ ...s, text: normalize(s.description), used: false }))
-  const result: DuplicateKind[] = rows.map(() => null)
+  return pairRows(rows, saved).map((pair) => pair?.kind ?? null)
+}
+
+export interface RowPair {
+  kind: 'exact' | 'similar'
+  /** Index in the saved list */
+  saved: number
+}
+
+/** The pairing behind matchDuplicates, for those who need to know which expense matched. */
+export function pairRows(rows: DuplicateRow[], saved: SavedExpense[]): (RowPair | null)[] {
+  const left = saved.map((s, index) => ({ ...s, index, text: normalize(s.description), used: false }))
+  const result: (RowPair | null)[] = rows.map(() => null)
 
   rows.forEach((row, i) => {
     const hit = left.find(
@@ -54,7 +65,7 @@ export function matchDuplicates(rows: DuplicateRow[], saved: SavedExpense[]): Du
     )
     if (!hit) return
     hit.used = true
-    result[i] = 'exact'
+    result[i] = { kind: 'exact', saved: hit.index }
   })
 
   rows.forEach((row, i) => {
@@ -70,7 +81,7 @@ export function matchDuplicates(rows: DuplicateRow[], saved: SavedExpense[]): Du
       .sort((a, b) => daysApart(a.date, row.date) - daysApart(b.date, row.date))[0]
     if (!hit) return
     hit.used = true
-    result[i] = 'similar'
+    result[i] = { kind: 'similar', saved: hit.index }
   })
 
   return result
@@ -81,4 +92,46 @@ export function duplicateSearchRange(first: string, last: string): { from: strin
   const shift = (date: string, days: number) =>
     new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10)
   return { from: shift(first, -CARD_DATE_TOLERANCE_DAYS), to: shift(last, CARD_DATE_TOLERANCE_DAYS) }
+}
+
+export interface StatementRow {
+  date: string
+  amount: number
+  description: string
+}
+
+export interface ReconcileResult<S extends StatementRow> {
+  /** On the statement but not registered */
+  missing: StatementRow[]
+  /** Registered on this invoice but not on the statement */
+  extra: S[]
+  matched: number
+}
+
+/**
+ * Compares a card statement with what is registered on the card. Matching runs
+ * against the whole card, so a purchase that was put on the invoice before or
+ * after isn't reported as missing. Only rows for this invoice are reported.
+ */
+export function reconcileInvoice<S extends StatementRow>(
+  statement: StatementRow[],
+  registered: S[],
+  isOnInvoice: (date: string) => boolean
+): ReconcileResult<S> {
+  const sameCard = { bank: 'card', onCreditCard: true }
+  const pairs = pairRows(
+    statement.map((r) => ({ ...r, ...sameCard })),
+    registered.map((r) => ({ date: r.date, amount: r.amount, description: r.description, bank: 'card' }))
+  )
+  const found = new Set(pairs.flatMap((p) => (p ? [p.saved] : [])))
+
+  // A statement only says something about the days it covers
+  const dates = statement.map((r) => r.date).sort()
+  const covered = (date: string) => dates.length > 0 && date >= dates[0] && date <= dates[dates.length - 1]
+
+  return {
+    missing: statement.filter((r, i) => !pairs[i] && isOnInvoice(r.date)),
+    extra: registered.filter((r, i) => !found.has(i) && isOnInvoice(r.date) && covered(r.date)),
+    matched: statement.filter((r, i) => pairs[i] && isOnInvoice(r.date)).length,
+  }
 }

@@ -13,14 +13,18 @@ import { Progress } from '@/components/ui/progress'
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  ArrowRight, ArrowLeft, User, Wallet, Users, Sparkles, Check, Copy, Loader2, Scale,
+  ArrowRight, ArrowLeft, User, UserPlus, Wallet, Users, Sparkles, Check, Copy, Loader2, Scale,
   LayoutGrid, Target, Smartphone, ChevronDown, Landmark, CreditCard, Receipt, PlusCircle, FileSearch, Home, UtensilsCrossed,
 } from 'lucide-react'
 import { HouseholdModelPicker, GENERIC_MODEL_EXAMPLES } from '@/components/household/household-model-picker'
 import { HOUSEHOLD_MODEL_LABELS, type HouseholdModel } from '@/lib/household/economy'
 import { getCurrentBudgetPeriod } from '@/lib/utils/budget-period'
 import { MODULE_INFO, type OptionalModule } from '@/lib/onboarding/modules'
-import { generateInviteCode as makeInviteCode, INVITE_TTL_MS } from '@/lib/onboarding/invite-code'
+import { createInvite, inviteErrorText, joinInvite, offersTakeover, previewInvite, type InvitePreview } from '@/lib/household/invite'
+import { isTransferComplete, type Transfer } from '@/lib/household/person'
+import { addHouseholdPerson } from '@/hooks/use-household-person'
+import { AddPersonFields } from '@/components/household/add-person-fields'
+import { TakeoverChoice } from '@/components/household/takeover-choice'
 import { InstallGuide } from '@/components/install/install-guide'
 import { useIsInstalled, usePhonePlatform } from '@/hooks/use-installed'
 import { formatDayOrdinal } from '@/lib/utils/formatters'
@@ -52,24 +56,21 @@ const MODULE_ICONS: Record<OptionalModule, typeof User> = {
 const SOLO_MODULES: OptionalModule[] = ['savings', 'loans', 'ccm', 'receipts']
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1)
 
-const JOIN_ERRORS: Record<string, string> = {
-  invalid_or_expired_code: 'Koden finns inte eller har gått ut. Be din partner skapa en ny.',
-  cannot_join_own_invite: 'Det där är din egen kod. Ange koden du fått av din partner.',
-  already_connected: 'Någon av er är redan kopplad till en partner.',
-}
-
 export default function OnboardingPage() {
   const [stepIndex, setStepIndex] = useState(0)
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
   const [salaryDay, setSalaryDay] = useState('25')
   const [incomeAmount, setIncomeAmount] = useState('')
-  const [partnerChoice, setPartnerChoice] = useState<'skip' | 'invite' | 'code' | null>(null)
+  const [partnerChoice, setPartnerChoice] = useState<'skip' | 'invite' | 'person' | 'code' | null>(null)
   const [economyModel, setEconomyModel] = useState<HouseholdModel>('budget')
   const [inviteCode, setInviteCode] = useState('')
   const [generatedCode, setGeneratedCode] = useState('')
   const [joinedPartner, setJoinedPartner] = useState(false)
   const [joinError, setJoinError] = useState('')
+  const [invitePreview, setInvitePreview] = useState<InvitePreview | null>(null)
+  const [personName, setPersonName] = useState('')
+  const [personTransfer, setPersonTransfer] = useState<Transfer>({ mode: 'all', from: null })
   const [modules, setModules] = useState<OptionalModule[]>([])
   const [loading, setLoading] = useState(false)
   const [initialLoading, setInitialLoading] = useState(true)
@@ -82,7 +83,7 @@ export default function OnboardingPage() {
   const phone = usePhonePlatform()
   const supabase = createClient()
 
-  const withPartner = partnerChoice === 'invite' || joinedPartner
+  const withPartner = partnerChoice === 'invite' || partnerChoice === 'person' || joinedPartner
 
   // Economy is only asked together with a partner.
   const steps = useMemo<StepId[]>(
@@ -139,60 +140,60 @@ export default function OnboardingPage() {
 
   async function createInviteCode() {
     if (!userId) return
-    const code = makeInviteCode()
     try {
-      await supabase
-        .from('partner_connections')
-        .delete()
-        .eq('initiated_by', userId)
-        .eq('status', 'pending')
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { error } = await (supabase.from('partner_connections') as any).insert({
-        user1_id: userId,
-        user2_id: userId, // Placeholder until the partner joins
-        initiated_by: userId,
-        invite_code: code,
-        status: 'pending',
-        expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
-      })
-      if (error) throw error
-      setGeneratedCode(code)
+      setGeneratedCode(await createInvite(supabase, userId, null))
     } catch (error) {
       console.error('Error creating invite:', error)
       toast.error('Kunde inte skapa en kod. Försök igen.')
     }
   }
 
-  async function joinWithCode(): Promise<boolean> {
+  async function joinWithCode(takeOver: boolean) {
+    if (!userId) return
+    setLoading(true)
     setJoinError('')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any).rpc('join_partner_connection', {
-      p_invite_code: inviteCode.trim().toUpperCase(),
-      p_user_id: userId,
-    })
-    if (error || !data?.success) {
-      setJoinError(JOIN_ERRORS[data?.error as string] ?? 'Kunde inte koppla ihop er. Försök igen.')
-      return false
+    try {
+      const { movedExpenses } = await joinInvite(supabase, inviteCode, userId, takeOver)
+      setJoinedPartner(true)
+      setInvitePreview(null)
+      toast.success(movedExpenses > 0 ? `Ni är ihopkopplade och ${movedExpenses} köp är dina` : 'Ni är nu ihopkopplade!')
+      // Joining changes the step list (economy appears); move to it explicitly.
+      setStepIndex(steps.indexOf('partner') + 1)
+    } catch (error) {
+      setInvitePreview(null)
+      setJoinError(inviteErrorText((error as Error).message))
+    } finally {
+      setLoading(false)
     }
-    setJoinedPartner(true)
-    toast.success('Ni är nu ihopkopplade!')
-    return true
   }
 
   async function handleNext() {
     if (step === 'partner' && partnerChoice === 'code' && !joinedPartner) {
+      // Let the new user choose before anything is moved to their account
       setLoading(true)
-      const ok = await joinWithCode()
-      setLoading(false)
-      // Joining changes the step list (economy appears); move to it explicitly.
-      if (ok) setStepIndex(steps.indexOf('partner') + 1)
+      setJoinError('')
+      try {
+        const preview = await previewInvite(supabase, inviteCode)
+        if (offersTakeover(preview)) {
+          setInvitePreview(preview)
+          setLoading(false)
+        } else {
+          await joinWithCode(true)
+        }
+      } catch (error) {
+        setJoinError(inviteErrorText((error as Error).message))
+        setLoading(false)
+      }
       return
     }
     setStepIndex((i) => Math.min(i + 1, steps.length - 1))
   }
 
   function handleBack() {
+    if (invitePreview) {
+      setInvitePreview(null)
+      return
+    }
     setStepIndex((i) => Math.max(i - 1, 0))
   }
 
@@ -268,6 +269,18 @@ export default function OnboardingPage() {
         }
       }
 
+      if (partnerChoice === 'person') {
+        try {
+          await addHouseholdPerson(personName, personTransfer)
+        } catch (personError) {
+          // Already added if an earlier attempt got this far
+          if ((personError as Error).message !== 'already_connected') {
+            console.error('Add person error (non-fatal):', personError)
+            toast.error(`Kunde inte lägga till ${personName.trim()}. Försök igen under Mer › Partner.`)
+          }
+        }
+      }
+
       if (withPartner) {
         try {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -303,6 +316,7 @@ export default function OnboardingPage() {
       case 'about': return firstName.trim().length > 0 && salaryDay !== ''
       case 'partner':
         if (partnerChoice === 'code') return joinedPartner || inviteCode.trim().length === 6
+        if (partnerChoice === 'person') return personName.trim().length > 0 && isTransferComplete(personTransfer)
         return partnerChoice !== null
       default: return true
     }
@@ -434,6 +448,12 @@ export default function OnboardingPage() {
                           onClick={() => setPartnerChoice('code')}
                         />
                         <ChoiceButton
+                          icon={UserPlus}
+                          title="Ja, men bara jag använder appen"
+                          subtitle="Lägg till den andra med namn, utan konto"
+                          onClick={() => setPartnerChoice('person')}
+                        />
+                        <ChoiceButton
                           icon={User}
                           title="Nej, bara jag"
                           subtitle="Du kan bjuda in någon senare"
@@ -477,7 +497,26 @@ export default function OnboardingPage() {
                       </div>
                     )}
 
-                    {partnerChoice === 'code' && (
+                    {partnerChoice === 'person' && (
+                      <div className="space-y-4">
+                        <AddPersonFields
+                          name={personName}
+                          onNameChange={setPersonName}
+                          transfer={personTransfer}
+                          onTransferChange={setPersonTransfer}
+                        />
+                        <Button variant="ghost" onClick={() => setPartnerChoice(null)}>
+                          <ArrowLeft className="mr-2 h-4 w-4" />
+                          Välj något annat
+                        </Button>
+                      </div>
+                    )}
+
+                    {partnerChoice === 'code' && invitePreview && (
+                      <TakeoverChoice preview={invitePreview} pending={loading} onChoose={joinWithCode} />
+                    )}
+
+                    {partnerChoice === 'code' && !invitePreview && (
                       <div className="space-y-4">
                         {joinedPartner ? (
                           <div className="p-4 bg-success/10 rounded-xl text-center text-sm">
@@ -570,6 +609,7 @@ export default function OnboardingPage() {
                         <SummaryRow>Lön {parseInt(incomeAmount).toLocaleString('sv-SE')} kr</SummaryRow>
                       )}
                       {joinedPartner && <SummaryRow>Kopplad till din partner</SummaryRow>}
+                      {partnerChoice === 'person' && <SummaryRow>{personName.trim()} läggs till utan eget konto</SummaryRow>}
                       {partnerChoice === 'invite' && <SummaryRow>Inbjudan skickad ({generatedCode})</SummaryRow>}
                       {withPartner && <SummaryRow>Ekonomi: {HOUSEHOLD_MODEL_LABELS[economyModel]}</SummaryRow>}
                       {modules.length > 0 && (
@@ -642,7 +682,7 @@ export default function OnboardingPage() {
                       Tillbaka
                     </Button>
                   )}
-                  {step !== 'complete' && (
+                  {step !== 'complete' && !invitePreview && (
                     <Button onClick={handleNext} disabled={!isStepValid() || loading} className="flex-1">
                       {loading ? (
                         <Loader2 className="h-4 w-4 animate-spin" />

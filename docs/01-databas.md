@@ -51,7 +51,7 @@ Nyckelkolumner:
 | `is_refund` | bool | krävs för negativa belopp |
 | `is_group_purchase` | bool | utlägg |
 | `group_purchase_total` | numeric | korttotal vid utlägg |
-| `import_source` | text | `'csv'` = fil inläst i appen eller av Claude (AI-import), `'auto'` = Era/Wallet (bara historisk backfill), NULL = manuell eller auto-synk. Importsidans "senaste datum från bankfil" läser bara `'csv'` — sätt det vid SQL-insert direkt i `expenses` |
+| `import_source` | text | `'csv'` = fil inläst i appen eller av Claude (Automatisk import), `'auto'` = Era/Wallet (bara historisk backfill), NULL = manuell eller auto-synk. Importsidans "senaste datum från bankfil" läser bara `'csv'` — sätt det vid SQL-insert direkt i `expenses` |
 
 ### Check constraint `expenses_amount_check`
 
@@ -153,7 +153,7 @@ PADDLE.NET* RUNNA, ANTHROPIC* CLAUDE SUB
 
 ## `import_staging`
 
-Mellanlagring för AI-import. Tim granskar och godkänner i appen.
+Mellanlagring för Automatisk import. Tim granskar och godkänner i appen.
 
 ### `batch_id` — vanligaste felkällan
 

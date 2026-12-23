@@ -2,7 +2,8 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
-import { useUser } from '@/hooks/use-user'
+import { useUser, usePartner } from '@/hooks/use-user'
+import { isManagedPerson } from '@/lib/household/person'
 import { getCurrentBudgetPeriod, getPreviousBudgetPeriod } from '@/lib/utils/budget-period'
 import type { MonthlyIncome, HouseholdMonthlyIncome } from '@/types'
 
@@ -249,6 +250,7 @@ export function useCopyPreviousPeriodIncomes() {
   const supabase = createClient()
   const queryClient = useQueryClient()
   const { data: user } = useUser()
+  const { data: partner } = usePartner()
   const salaryDay = user?.salary_day || 25
 
   return useMutation({
@@ -285,7 +287,29 @@ export function useCopyPreviousPeriodIncomes() {
         .select()
 
       if (insertError) throw insertError
-      return { incomes: data as MonthlyIncome[], period: currentPeriod }
+
+      // Someone without an account has no one else to do this for them
+      const copied = data as MonthlyIncome[]
+      if (partner && isManagedPerson(partner)) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { data: theirs, error: theirsError } = await (supabase.from('monthly_incomes') as any)
+          .select('period, name, amount')
+          .eq('user_id', partner.id)
+          .in('period', [previousPeriod, currentPeriod])
+        if (theirsError) throw theirsError
+        const rows = (theirs ?? []) as { period: string; name: string; amount: number }[]
+        const existing = new Set(rows.filter((r) => r.period === currentPeriod).map((r) => r.name))
+        for (const row of rows.filter((r) => r.period === previousPeriod && !existing.has(r.name))) {
+          const response = await fetch('/api/monthly-incomes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ period: currentPeriod, name: row.name, amount: row.amount, for_partner: true }),
+          })
+          if (!response.ok) throw new Error(`Kunde inte kopiera ${partner.first_name}s inkomst`)
+          copied.push((await response.json()).income as MonthlyIncome)
+        }
+      }
+      return { incomes: copied, period: currentPeriod }
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['monthly-incomes', data.period] })

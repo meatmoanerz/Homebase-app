@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Bell, Inbox, Banknote, Wallet, ChevronRight } from 'lucide-react'
+import { Bell, Inbox, Banknote, Wallet, ChevronRight, CalendarClock, Gauge } from 'lucide-react'
 import { BottomSheet } from '@/components/shared/bottom-sheet'
 import { useNotifications, useSeenNotifications, type NotificationKind } from '@/hooks/use-notifications'
 import { cn } from '@/lib/utils/cn'
@@ -11,6 +11,8 @@ const KIND_ICON: Record<NotificationKind, typeof Inbox> = {
   import: Inbox,
   income: Banknote,
   budget: Wallet,
+  invoice: CalendarClock,
+  pace: Gauge,
 }
 
 /** Header bell with unread badge; opens the list of in-app notifications. */

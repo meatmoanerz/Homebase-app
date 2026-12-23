@@ -35,11 +35,14 @@ export function decodeCsvBuffer(buffer: ArrayBuffer): string {
  * can apply category mappings and write to expenses.
  */
 
+/** 'Kreditkort' = any other card, the same value the Apple Pay link uses (OTHER_CARD_BANK). */
+export type FileBank = 'SEB' | 'Swedbank' | 'Amex' | 'Norwegian' | 'Kreditkort'
+
 export interface NormalizedTransaction {
   date: string // YYYY-MM-DD
   description: string
   amount: number // positive for expenses, negative for refunds/income
-  bank: 'SEB' | 'Swedbank' | 'Amex' | 'Norwegian'
+  bank: FileBank
   /** Card member first name (Amex only) — used to show who made the purchase */
   cardholder?: string | null
   /** Original raw row for debugging / preserving notes */
@@ -49,7 +52,7 @@ export interface NormalizedTransaction {
 export interface BankParseResult {
   transactions: NormalizedTransaction[]
   errors: string[]
-  detectedBank: 'SEB' | 'Swedbank' | 'Amex' | 'Norwegian' | 'Unknown'
+  detectedBank: FileBank | 'Unknown'
 }
 
 // ----- Date helpers -----
@@ -360,7 +363,7 @@ export function detectBank(csvText: string): 'SEB' | 'Swedbank' | 'Amex' | 'Unkn
 
 export function parseBankCsv(
   csvText: string,
-  bank: 'SEB' | 'Swedbank' | 'Amex' | 'auto'
+  bank: 'SEB' | 'Swedbank' | 'Amex' | 'Kreditkort' | 'auto'
 ): BankParseResult {
   const actualBank = bank === 'auto' ? detectBank(csvText) : bank
 
@@ -371,10 +374,12 @@ export function parseBankCsv(
       return parseSwedbank(csvText)
     case 'Amex':
       return parseAmex(csvText)
+    case 'Kreditkort':
+      return parseCardRows(csvToRows(csvText))
     default:
       return {
         transactions: [],
-        errors: ['Kunde inte identifiera bankformat. Välj bank manuellt.'],
+        errors: ['Kände inte igen filen. Är det ett kreditkort, välj Annat kort. Annars väljer du bank.'],
         detectedBank: 'Unknown',
       }
   }
@@ -458,9 +463,116 @@ export function parseNorwegianRows(rows: unknown[][]): BankParseResult {
   return { transactions, errors, detectedBank: 'Norwegian' }
 }
 
-/** Läser en Norwegian .xlsx-export. Excel-läsaren laddas bara vid behov. */
-export async function parseBankXlsx(buffer: ArrayBuffer): Promise<BankParseResult> {
+// ----- Other cards (ICA, SAS Mastercard, ...) -----
+//
+// No fixed format: the columns are found by their names, so that any card that
+// can export its transactions works. The sign of a purchase differs between
+// banks and is read from the file itself.
+
+const CARD_COLUMNS = {
+  booked: ['bokfört', 'bokförd', 'bokföringsdatum', 'bokföringsdag', 'bokfört datum', 'bookdate', 'booking date', 'posting date'],
+  date: ['datum', 'köpdatum', 'inköpsdatum', 'transaktionsdatum', 'transaktionsdag', 'transactiondate', 'transaction date', 'date'],
+  text: ['specifikation', 'beskrivning', 'text', 'köpställe', 'inköpsställe', 'försäljningsställe', 'handlare', 'butik', 'transaktion',
+    'transaktionstext', 'mottagare', 'referens', 'description', 'merchant', 'details'],
+  amount: ['belopp', 'belopp sek', 'belopp i sek', 'belopp kr', 'summa', 'amount', 'amount sek', 'billing amount'],
+  balance: ['saldo', 'bokfört saldo', 'balance'],
+}
+
+const CARD_PAYMENT = /^(inbetalning|betalning|betalt|autogiro|bg[- ]inbetalning|payment|tack för)/i
+
+function headerName(cell: unknown): string {
+  return typeof cell === 'string' ? cell.toLowerCase().replace(/[().:"]/g, ' ').replace(/\s+/g, ' ').trim() : ''
+}
+
+export function csvToRows(csvText: string): string[][] {
+  const result = Papa.parse<string[]>(csvText.replace(/^\uFEFF/, ''), {
+    delimitersToGuess: [';', ',', '\t', '|'],
+    skipEmptyLines: true,
+  })
+  return result.data
+}
+
+function cardCellToDate(value: unknown): string | null {
+  const iso = cellToIsoDate(value)
+  if (iso) return iso
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  const compact = text.match(/^(\d{4})(\d{2})(\d{2})$/)
+  if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`
+  // "3.12.2026" and "3/12/2026"; a time after the date is ignored
+  const dmy = text.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})\b/)
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`
+  const withTime = text.match(/^(\d{4}-\d{2}-\d{2})[ T]/)
+  return withTime ? withTime[1] : null
+}
+
+/** Reads a card statement from a bank without a parser of its own. */
+export function parseCardRows(rows: unknown[][]): BankParseResult {
+  const fail = (error: string): BankParseResult => ({ transactions: [], errors: [error], detectedBank: 'Kreditkort' })
+
+  const headerIndex = rows.findIndex((row) => {
+    const names = row.map(headerName)
+    return [CARD_COLUMNS.amount, CARD_COLUMNS.text].every((list) => names.some((n) => list.includes(n)))
+      && names.some((n) => CARD_COLUMNS.date.includes(n) || CARD_COLUMNS.booked.includes(n))
+  })
+  if (headerIndex === -1) {
+    return fail('Hittade inga kolumner för datum, text och belopp. Välj filen med transaktioner, inte fakturan som PDF.')
+  }
+
+  const names = rows[headerIndex].map(headerName)
+  // The list order is the priority, so "specifikation" wins over "text"
+  const col = (list: string[]) => list.map((name) => names.indexOf(name)).find((i) => i >= 0) ?? -1
+  const iBooked = col(CARD_COLUMNS.booked)
+  const iDate = col(CARD_COLUMNS.date)
+  const iText = col(CARD_COLUMNS.text)
+  const iAmount = col(CARD_COLUMNS.amount)
+  const hasBalance = col(CARD_COLUMNS.balance) >= 0
+
+  const errors: string[] = []
+  const parsed: { date: string; text: string; raw: number; isPayment: boolean }[] = []
+  rows.slice(headerIndex + 1).forEach((row, i) => {
+    // The booking day decides the invoice, as for Norwegian
+    const date = (iBooked >= 0 ? cardCellToDate(row[iBooked]) : null) ?? (iDate >= 0 ? cardCellToDate(row[iDate]) : null)
+    if (!date) return // Totals, card number headings and blank rows
+    const text = String(row[iText] ?? '').replace(/\s+/g, ' ').trim()
+    const raw = cellToNumber(row[iAmount])
+    if (!text || raw === null) {
+      errors.push(`Rad ${headerIndex + i + 2}: kunde inte läsa text eller belopp`)
+      return
+    }
+    if (raw !== 0) parsed.push({ date, text, raw, isPayment: CARD_PAYMENT.test(text) })
+  })
+
+  const others = parsed.filter((p) => !p.isPayment)
+  const negative = others.filter((p) => p.raw < 0).length
+  const positive = others.length - negative
+  const paymentSigns = new Set(parsed.filter((p) => p.isPayment).map((p) => Math.sign(p.raw)))
+
+  let purchaseSign: number
+  if (hasBalance) purchaseSign = -1
+  else if (paymentSigns.size === 1) purchaseSign = -[...paymentSigns][0]
+  else if (Math.min(negative, positive) <= others.length * 0.3) purchaseSign = negative > positive ? -1 : 1
+  else return fail('Kan inte säkert skilja köp från returer i filen, eftersom den har lika många plus som minus.')
+
+  const transactions: NormalizedTransaction[] = parsed
+    // Paying the invoice is not a purchase; a shop called "Betalning ..." is kept
+    .filter((p) => !(p.isPayment && Math.sign(p.raw) !== purchaseSign))
+    .map((p) => ({
+      date: p.date,
+      description: p.text,
+      amount: Math.round(p.raw * purchaseSign * 100) / 100,
+      bank: 'Kreditkort',
+    }))
+
+  return { transactions, errors, detectedBank: 'Kreditkort' }
+}
+
+/** Läser en .xlsx-export: Norwegian känns igen, andra kort väljs av användaren. */
+export async function parseBankXlsx(buffer: ArrayBuffer, card: 'auto' | 'Kreditkort' = 'auto'): Promise<BankParseResult> {
   const { readSheet } = await import('read-excel-file/universal')
   const rows = (await readSheet(buffer)) as unknown[][]
-  return parseNorwegianRows(rows)
+  if (card === 'Kreditkort') return parseCardRows(rows)
+  const norwegian = parseNorwegianRows(rows)
+  if (norwegian.detectedBank !== 'Unknown') return norwegian
+  return { ...norwegian, errors: ['Kände inte igen filen. Är det ett kreditkort, välj Annat kort och ladda upp den igen.'] }
 }

@@ -23,6 +23,8 @@ export type Database = {
           theme: string
           ccm_enabled: boolean
           ccm_invoice_break_date: number
+          /** Set for a person without an account: the user who added them */
+          managed_by?: string | null
           created_at: string
           updated_at: string
         }

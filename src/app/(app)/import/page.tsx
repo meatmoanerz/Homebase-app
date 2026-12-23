@@ -33,7 +33,7 @@ const WALLET_SOURCES = ['amex_auto', 'norwegian_auto', 'card_auto']
 
 type ImportMode = 'homebase' | 'bank' | 'ai'
 type Step = 'choose' | 'upload' | 'preview' | 'importing' | 'done' | 'ai-batches' | 'ai-review'
-type BankChoice = 'auto' | 'SEB' | 'Swedbank' | 'Amex' | 'Norwegian'
+type BankChoice = 'auto' | 'SEB' | 'Swedbank' | 'Amex' | 'Norwegian' | 'Kreditkort'
 
 interface PreviewRow {
   date: string
@@ -181,7 +181,7 @@ export default function ImportPage() {
     const rows: PreviewRow[] = result.transactions.map((tx) => {
       const match = findMatchingMapping(tx.description, mappings, tx.bank)
       // Kreditkortsbanker → CCM. Kortet väljs i databasen utifrån banken.
-      const isCreditCard = tx.bank === 'Amex' || tx.bank === 'Norwegian'
+      const isCreditCard = tx.bank === 'Amex' || tx.bank === 'Norwegian' || tx.bank === 'Kreditkort'
       return {
         date: tx.date,
         description: tx.description,
@@ -219,9 +219,9 @@ export default function ImportPage() {
       reader.onload = (e) => {
         try {
           const buffer = e.target?.result as ArrayBuffer
-          // Excel (.xlsx) — idag Bank Norwegian
+          // Excel (.xlsx): Bank Norwegian eller ett annat kort
           if (mode === 'bank' && isXlsxBuffer(buffer)) {
-            parseBankXlsx(buffer)
+            parseBankXlsx(buffer, bankChoice === 'Kreditkort' ? 'Kreditkort' : 'auto')
               .then(processBankResult)
               .catch((err) => {
                 console.error('Excel parse error:', err)
@@ -673,7 +673,7 @@ export default function ImportPage() {
           <ModeCard
             onClick={() => chooseMode('bank')}
             title="Fil från banken"
-            description="CSV från SEB, Swedbank eller Amex, eller Excel från Norwegian. Appen föreslår kategorier med dina sparade regler."
+            description="Från SEB, Swedbank, Amex, Norwegian eller ett annat kreditkort. Appen föreslår kategorier med dina sparade regler."
             icon="🏦"
           />
           <ModeCard
@@ -848,19 +848,19 @@ export default function ImportPage() {
           {mode === 'bank' && (
             <div className="bg-card rounded-2xl p-4">
               <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-                Vilken bank?
+                Vilken bank eller vilket kort?
               </div>
-              <div className="flex gap-1.5 bg-secondary rounded-full p-1">
-                {(['auto', 'SEB', 'Swedbank', 'Amex', 'Norwegian'] as BankChoice[]).map((b) => (
+              <div className="grid grid-cols-3 gap-1.5 bg-secondary rounded-2xl p-1">
+                {(['auto', 'SEB', 'Swedbank', 'Amex', 'Norwegian', 'Kreditkort'] as BankChoice[]).map((b) => (
                   <button
                     key={b}
                     onClick={() => setBankChoice(b)}
                     className={cn(
-                      'flex-1 px-2 py-1.5 rounded-full text-xs font-medium transition-all',
+                      'min-h-10 px-2 rounded-xl text-xs font-medium transition-all',
                       bankChoice === b ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'
                     )}
                   >
-                    {b === 'auto' ? 'Auto' : b}
+                    {b === 'auto' ? 'Auto' : b === 'Kreditkort' ? 'Annat kort' : b}
                   </button>
                 ))}
               </div>
@@ -904,6 +904,10 @@ export default function ImportPage() {
                   Ladda ner transaktionerna som CSV direkt från din internetbank (Norwegian: Excel-filen). Appen läser
                   varje rad, försöker kategorisera den automatiskt baserat på dina sparade regler,
                   och visar en förhandsgranskning där du kan justera innan import.
+                </p>
+                <p className="mt-2">
+                  Har du ett annat kreditkort, till exempel ICA eller SAS Mastercard? Välj Annat kort. Filen behöver
+                  kolumner för datum, text och belopp.
                 </p>
                 <p className="mt-2 flex items-center gap-1 text-hb-cognac-deep">
                   <Sparkles className="w-3 h-3" />
@@ -1291,7 +1295,7 @@ function AiPreviewRow({
             <div className="text-[11px] text-muted-foreground">
               {row.date}
               {row.bank && ` · ${row.bank}`}
-              {row.is_ccm && row.bank !== 'Amex' && row.bank !== 'Norwegian' && ' · Kreditkort'}
+              {row.is_ccm && !['Amex', 'Norwegian', 'Kreditkort'].includes(row.bank ?? '') && ' · Kreditkort'}
               {row.cardholder && ` · ${row.cardholder}`}
               {row.match_source === 'blank' && (
                 <span className="ml-1 text-hb-amber">· Ingen match</span>

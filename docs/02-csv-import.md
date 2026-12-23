@@ -1,12 +1,28 @@
 # 02 — CSV-import
 
-Senast uppdaterad: 2026-09-16
+Senast uppdaterad: 2026-12-23
 
 ## Flödet
 
 Tim laddar upp CSV → du parsar och kategoriserar mot `category_mappings` →
-skriver raderna till `import_staging` → Tim granskar via valet **"AI-import"**
+skriver raderna till `import_staging` → Tim granskar via valet **"Automatisk import"**
 under Importera CSV. Han bockar, justerar och sparar. Resten självdör efter ~48h.
+
+---
+
+## Köp från Apple Pay
+
+En automatisering i iPhone-appen Genvägar skickar varje köp till Homebase.
+Guiden finns under Mer › iPhone-genvägar.
+
+- Adress: `POST /api/wallet/kort`, samma för alla kreditkort. Fälten `nyckel`,
+  `handlare`, `belopp` och `kort` skickas som JSON.
+- Nyckeln är personlig och avgör vems köpet är. Bara dess hash sparas, i
+  `wallet_ingest_tokens`.
+- `kort` avgör `bank`: `Amex`, `Norwegian` eller `Kreditkort` (alla andra kort).
+  Går kortet inte att känna igen används standardkortet.
+- Köpen väntar i `import_staging` och granskas under Automatisk import. Kommer
+  det fler medan granskningen är öppen läggs de till. Bara granskade rader sparas.
 
 ---
 

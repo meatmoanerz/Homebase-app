@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { assignmentToSave } from '@/hooks/use-user'
+import { getInvoicePeriod } from '@/lib/utils/invoice-period'
 import type { Expense, ExpenseWithCategory, Category } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
 import { getBudgetPeriod, getPeriodDates } from '@/lib/utils/budget-period'
@@ -398,30 +399,6 @@ export function useCCMExpenses(invoiceBreakDate: number = 1) {
       return data as ExpenseWithCategory[]
     },
   })
-}
-
-/**
- * Calculate invoice period for a given expense date
- * If expense date is >= break date, it belongs to next month's invoice
- * If expense date is < break date, it belongs to current month's invoice
- */
-export function getInvoicePeriod(expenseDate: string, invoiceBreakDate: number): string {
-  const date = new Date(expenseDate)
-  const day = date.getDate()
-  const month = date.getMonth()
-  const year = date.getFullYear()
-
-  // If the expense is on or after the break date, it goes to next month's invoice
-  if (day >= invoiceBreakDate) {
-    const nextMonth = month + 1
-    if (nextMonth > 11) {
-      return `${year + 1}-01`
-    }
-    return `${year}-${String(nextMonth + 1).padStart(2, '0')}`
-  }
-
-  // Otherwise, it belongs to this month's invoice
-  return `${year}-${String(month + 1).padStart(2, '0')}`
 }
 
 /**

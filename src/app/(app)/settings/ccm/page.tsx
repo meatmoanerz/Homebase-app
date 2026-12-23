@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { LoadingPage } from '@/components/shared/loading-spinner'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ExpenseEditDialog } from '@/components/expenses/expense-edit-dialog'
-import { ArrowLeft, CreditCard, AlertTriangle, Trash2, ChevronDown, ChevronUp, Calendar, Check, CheckCircle2, Undo2, Receipt, Plus, Pencil, Star, Nfc, Upload } from 'lucide-react'
+import { ArrowLeft, CreditCard, AlertTriangle, Trash2, ChevronDown, ChevronUp, Calendar, Check, CheckCircle2, Undo2, Receipt, Plus, Pencil, Star, Nfc, Upload, FileSearch } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatCurrency, formatDayOrdinal, formatRelativeDate } from '@/lib/utils/formatters'
 import { format } from 'date-fns'
@@ -25,6 +25,8 @@ import { useCreditCards, type CreditCard as CreditCardType } from '@/hooks/use-c
 import { groupExpensesByCardAndPeriod, getInvoicePaymentDate, getCardInvoicePeriod, sumCardExpenses } from '@/lib/utils/credit-cards'
 import { CreditCardDialog } from '@/components/ccm/credit-card-dialog'
 import { Amount } from '@/components/shared/amount'
+import { CardAlerts } from '@/components/ccm/card-alerts'
+import { ReconcileDialog } from '@/components/ccm/reconcile-dialog'
 import { CreditCard3D } from '@/components/ccm/credit-card-3d'
 
 
@@ -60,6 +62,8 @@ interface InvoicePeriodCardProps {
   card: CreditCardType
   period: string
   expenses: ExpenseWithCategory[]
+  /** All purchases on the card, for matching against a statement */
+  cardExpenses: ExpenseWithCategory[]
   invoice: CCMInvoice | undefined
   user: { id: string; first_name: string | null }
   partner: { id: string; first_name: string | null } | null
@@ -69,9 +73,10 @@ interface InvoicePeriodCardProps {
   onTogglePaid: (cardId: string, period: string, paid: boolean, actualAmount: number) => void
 }
 
-function InvoicePeriodCard({ card, period, expenses, invoice, user, partner, onDelete, onEdit, onUpdateInvoice, onTogglePaid }: InvoicePeriodCardProps) {
+function InvoicePeriodCard({ card, period, expenses, cardExpenses, invoice, user, partner, onDelete, onEdit, onUpdateInvoice, onTogglePaid }: InvoicePeriodCardProps) {
   const [expanded, setExpanded] = useState(false)
   const [editingAmount, setEditingAmount] = useState(false)
+  const [reconciling, setReconciling] = useState(false)
   const [invoiceInput, setInvoiceInput] = useState(invoice?.actual_amount?.toString() || '')
 
   const status = getInvoiceStatus(period, card)
@@ -194,6 +199,34 @@ function InvoicePeriodCard({ card, period, expenses, invoice, user, partner, onD
                 ) : (
                   <p className="font-serif-kpi text-lg font-bold text-hb-terracotta"><Amount value={actualAmount} /></p>
                 )}
+
+                {Math.round(paymentSplit.unregisteredDifference) >= 1 && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {formatCurrency(paymentSplit.unregisteredDifference)} på fakturan är inte registrerat.
+                  </p>
+                )}
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full mt-3"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setReconciling(true)
+                  }}
+                >
+                  <FileSearch className="w-4 h-4 mr-2" />
+                  Stäm av mot en fil från banken
+                </Button>
+                <ReconcileDialog
+                  open={reconciling}
+                  onOpenChange={setReconciling}
+                  card={card}
+                  period={period}
+                  periodLabel={formatInvoicePeriod(period)}
+                  cardExpenses={cardExpenses}
+                  invoiceAmount={actualAmount}
+                />
 
                 {/* Warning if registered > actual */}
                 {paymentSplit.hasWarning && (
@@ -354,6 +387,7 @@ function CreditCardSection({
 
   const invoiceFor = (period: string) => invoiceMap.get(`${card.id}:${period}`)
   const entries = Array.from(periods.entries())
+  const cardExpenses = useMemo(() => Array.from(periods.values()).flat(), [periods])
   const unpaid = entries.filter(([period]) => !invoiceFor(period)?.paid_at)
   const paid = entries.filter(([period]) => !!invoiceFor(period)?.paid_at)
   const unpaidTotal = unpaid.reduce((sum, [period, exps]) => sum + invoiceTotal(exps, invoiceFor(period)), 0)
@@ -365,6 +399,7 @@ function CreditCardSection({
       card={card}
       period={period}
       expenses={expenses}
+      cardExpenses={cardExpenses}
       invoice={invoiceFor(period)}
       user={user}
       partner={partner}
@@ -422,18 +457,14 @@ function CreditCardSection({
                   <p className="text-sm font-medium">Kortet är klart. Nu behövs dina köp</p>
                   <p className="text-[13px] text-muted-foreground mt-1 mb-4">
                     Koppla Apple Pay så kommer nya köp in av sig själva
-                    {card.issuer ? ', och läs in en fil för dem du redan gjort.' : '. Du kan också skriva in dem för hand.'}
+                    , och läs in en fil för dem du redan gjort.
                   </p>
                   <div className="flex flex-col gap-2">
                     <Button asChild>
                       <Link href="/settings/shortcuts"><Nfc className="w-4 h-4 mr-2" />Koppla Apple Pay</Link>
                     </Button>
                     <Button asChild variant="outline">
-                      {card.issuer ? (
-                        <Link href="/import"><Upload className="w-4 h-4 mr-2" />Läs in en fil från {card.issuer}</Link>
-                      ) : (
-                        <Link href="/expenses"><Plus className="w-4 h-4 mr-2" />Skriv in ett köp</Link>
-                      )}
+                      <Link href="/import"><Upload className="w-4 h-4 mr-2" />Läs in en fil från {card.issuer ?? 'banken'}</Link>
                     </Button>
                   </div>
                 </div>
@@ -735,6 +766,8 @@ export default function CCMDashboardPage() {
           </div>
         )}
       </motion.div>
+
+      <CardAlerts />
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}
