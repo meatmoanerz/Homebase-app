@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { assignmentToSave } from '@/hooks/use-user'
 import { getInvoicePeriod } from '@/lib/utils/invoice-period'
-import type { Expense, ExpenseWithCategory, Category } from '@/types'
+import { belongsInExpenseQuery, insertExpenseByDate } from '@/lib/utils/expense-cache'
+import type { Expense, ExpenseWithCategory, Category, Profile } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
 import { getBudgetPeriod, getPeriodDates } from '@/lib/utils/budget-period'
 import { format } from 'date-fns'
@@ -169,14 +170,25 @@ export function useExpensesByPeriod(periodOrSalaryDay: string | number, salaryDa
   })
 }
 
-export function useCreateExpense() {
+const createExpenseKey = ['create-expense']
+
+interface UseCreateExpenseOptions {
+  /** Set to false when the caller shows its own error message. */
+  errorToast?: boolean
+}
+
+export function useCreateExpense({ errorToast = true }: UseCreateExpenseOptions = {}) {
   const supabase = createClient()
   const queryClient = useQueryClient()
 
   return useMutation({
+    mutationKey: createExpenseKey,
+    // Offline must fail straight away. By default the mutation waits for the
+    // network, and an expense the user believes is saved is lost if the app closes.
+    networkMode: 'always',
     mutationFn: async (expense: InsertTables<'expenses'>) => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) throw new Error('Not authenticated')
+      const { data: { user }, error: authError } = await supabase.auth.getUser()
+      if (!user) throw authError ?? new Error('Not authenticated')
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { data, error } = await (supabase.from('expenses') as any)
@@ -208,13 +220,8 @@ export function useCreateExpense() {
       // Cancel any outgoing refetches
       await queryClient.cancelQueries({ queryKey: ['expenses'] })
 
-      // Snapshot current data for all expense queries
-      const previousExpenses = queryClient.getQueriesData<OptimisticExpenseWithCategory[]>({
-        queryKey: ['expenses'],
-      })
-
       // Get the category for the optimistic expense
-      const categories = queryClient.getQueryData<Category[]>(['categories'])
+      const categories = queryClient.getQueryData<Category[]>(['categories', undefined])
       const category = newExpense.category_id ? categories?.find(c => c.id === newExpense.category_id) : null
 
       // Create optimistic expense with temp ID
@@ -264,29 +271,34 @@ export function useCreateExpense() {
         _isOptimistic: true,
       }
 
-      // Optimistically update all expense queries
-      queryClient.setQueriesData<OptimisticExpenseWithCategory[]>(
-        { queryKey: ['expenses'] },
-        (old) => {
-          if (!old) return [optimisticExpense]
-          // Insert at the beginning (most recent first)
-          return [optimisticExpense, ...old]
-        }
-      )
+      // Only the lists it belongs in, and only those already loaded
+      const userSalaryDay = queryClient.getQueryData<Profile | null>(['user'])?.salary_day || 25
+      const periodRange = (period: string, salaryDay = userSalaryDay) => {
+        const { startDate, endDate } = getPeriodDates(period, salaryDay)
+        return { from: format(startDate, 'yyyy-MM-dd'), to: format(endDate, 'yyyy-MM-dd') }
+      }
+      queryClient
+        .getQueriesData<OptimisticExpenseWithCategory[]>({ queryKey: ['expenses'] })
+        .forEach(([queryKey, old]) => {
+          if (!old || !belongsInExpenseQuery(queryKey, optimisticExpense, periodRange)) return
+          queryClient.setQueryData(queryKey, insertExpenseByDate(old, optimisticExpense, queryKey))
+        })
 
-      return { previousExpenses }
+      return { tempId: optimisticExpense.id }
     },
     onError: (error, _newExpense, context) => {
-      // Rollback to previous data on error
-      if (context?.previousExpenses) {
-        context.previousExpenses.forEach(([queryKey, data]) => {
-          queryClient.setQueryData(queryKey, data)
-        })
+      // Take out this expense only: restoring a snapshot would also drop one
+      // saved right after it
+      if (context) {
+        queryClient.setQueriesData<OptimisticExpenseWithCategory[]>({ queryKey: ['expenses'] }, (old) =>
+          old?.filter((e) => e.id !== context.tempId)
+        )
       }
-      handleMutationError('expense', 'create', error, toast.error)
+      if (errorToast) handleMutationError('expense', 'create', error, toast.error)
     },
     onSettled: () => {
-      // Always refetch after error or success to ensure consistency
+      // The last one refetches: a refetch now would hide expenses still on their way
+      if (queryClient.isMutating({ mutationKey: createExpenseKey }) > 1) return
       queryClient.invalidateQueries({ queryKey: ['expenses'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },

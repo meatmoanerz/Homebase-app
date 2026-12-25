@@ -1,6 +1,7 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { format, subDays } from 'date-fns'
 import { createClient } from '@/lib/supabase/client'
 import type { Category, CostType } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
@@ -73,6 +74,39 @@ export function useCategoriesByType() {
     variable: sortedGroups.Variable,
     savings: sortedGroups.Savings,
   }
+}
+
+const USAGE_DAYS = 90
+
+/**
+ * Category ids by how often the user bought something in them lately, most used
+ * first. Recurring expenses are left out: they are never typed in by hand. Kept
+ * outside ['expenses'] so the order does not change while entering purchases.
+ */
+export function useFrequentCategoryIds(userId?: string) {
+  const supabase = createClient()
+
+  return useQuery({
+    queryKey: ['category-usage', userId],
+    enabled: !!userId,
+    staleTime: 10 * 60 * 1000,
+    queryFn: async () => {
+      if (!userId) throw new Error('Not authenticated')
+      const { data, error } = await supabase
+        .from('expenses')
+        .select('category_id')
+        .eq('user_id', userId)
+        .eq('is_recurring', false)
+        .gte('date', format(subDays(new Date(), USAGE_DAYS), 'yyyy-MM-dd'))
+      if (error) throw error
+
+      const counts = new Map<string, number>()
+      for (const { category_id } of (data || []) as { category_id: string | null }[]) {
+        if (category_id) counts.set(category_id, (counts.get(category_id) ?? 0) + 1)
+      }
+      return [...counts].sort((a, b) => b[1] - a[1]).map(([id]) => id)
+    },
+  })
 }
 
 export function useCreateCategory() {

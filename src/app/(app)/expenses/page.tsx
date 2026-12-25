@@ -14,6 +14,7 @@ import { formatCurrency, formatRelativeDate } from '@/lib/utils/formatters'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Plus, Clock, Repeat, Users, UserCheck, CreditCard } from 'lucide-react'
 import { cn } from '@/lib/utils/cn'
+import { isTempId } from '@/lib/utils/error-handler'
 import type { ExpenseWithCategory } from '@/types'
 
 type TabType = 'new' | 'recent' | 'recurring'
@@ -51,7 +52,7 @@ export default function AddExpensePage() {
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const isClient = useIsClient()
   const { data: user } = useUser()
-  const { data: recentExpenses = [], refetch } = useRecentExpenses(50) // Get more to filter
+  const { data: recentExpenses = [] } = useRecentExpenses(50) // Get more to filter
 
   // Filter expenses based on selected filter
   const filteredExpenses = recentExpenses.filter(expense => {
@@ -60,10 +61,6 @@ export default function AddExpensePage() {
     if (filter === 'direct') return !expense.is_ccm
     return true
   }).slice(0, 10) // Show max 10
-
-  const handleExpenseAdded = () => {
-    refetch()
-  }
 
   const handleEditExpense = (expense: ExpenseWithCategory) => {
     setEditExpense(expense)
@@ -121,7 +118,7 @@ export default function AddExpensePage() {
               <CardContent className="pt-6">
                 {/* The form defaults to today's date, so it renders on the device, not in the prebuilt HTML */}
                 {isClient ? (
-                  <ExpenseForm onSuccess={handleExpenseAdded} />
+                  <ExpenseForm />
                 ) : (
                   <div className="space-y-4" aria-hidden="true">
                     <Skeleton className="h-14 w-full rounded-xl" />
@@ -205,6 +202,8 @@ export default function AddExpensePage() {
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: index * 0.03 }}
+                      // Still being saved: it has no real id to edit yet
+                      disabled={isTempId(expense.id)}
                       onClick={() => handleEditExpense(expense)}
                       className={cn(
                         "flex items-center justify-between p-4 hover:bg-muted/30 active:bg-muted/50 active:scale-[0.99] transition-all w-full text-left",

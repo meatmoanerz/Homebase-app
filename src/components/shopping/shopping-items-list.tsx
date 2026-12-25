@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { triggerHaptic } from '@/hooks/use-capacitor'
 import { useDeleteListItems, useToggleListItems } from '@/hooks/use-shopping'
 import { groupBySection } from '@/lib/shopping/sections'
 import { cn } from '@/lib/utils/cn'
@@ -52,7 +53,10 @@ export function ShoppingItemsList({ listId, items }: { listId: string; items: Sh
                       <Checkbox
                         id={id}
                         checked={item.checked}
-                        onCheckedChange={(value) => toggle.mutate({ ids: [item.id], checked: value === true })}
+                        onCheckedChange={(value) => {
+                          if (value === true) triggerHaptic('light').catch(() => {})
+                          toggle.mutate({ ids: [item.id], checked: value === true })
+                        }}
                         className="h-5 w-5 mt-0.5"
                       />
                       <span className="flex-1 min-w-0">

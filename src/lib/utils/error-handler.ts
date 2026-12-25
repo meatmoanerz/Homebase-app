@@ -54,6 +54,7 @@ const errorMessages: Record<ErrorContext, Record<ErrorAction, string>> = {
  */
 const networkErrorMessages = [
   'Failed to fetch',
+  'Load failed', // Safari
   'Network request failed',
   'NetworkError',
   'net::ERR_',
@@ -68,10 +69,11 @@ const networkErrorMessages = [
 export function isNetworkError(error: unknown): boolean {
   if (!error) return false
 
-  const errorMessage = error instanceof Error
-    ? error.message
-    : typeof error === 'string'
-      ? error
+  // Supabase returns errors as plain objects, not Error instances
+  const errorMessage = typeof error === 'string'
+    ? error
+    : typeof error === 'object' && 'message' in error
+      ? String(error.message)
       : ''
 
   return networkErrorMessages.some(msg =>

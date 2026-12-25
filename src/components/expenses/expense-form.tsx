@@ -5,19 +5,24 @@ import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useDefaultCreditCard } from '@/hooks/use-credit-cards'
 import { useCreateExpense } from '@/hooks/use-expenses'
-import { useCategoriesByType } from '@/hooks/use-categories'
+import { useCategoriesByType, useFrequentCategoryIds } from '@/hooks/use-categories'
+import { findMatchingMapping, incrementMappingHit, useCategoryMappings } from '@/hooks/use-category-mappings'
+import { triggerHaptic } from '@/hooks/use-capacitor'
 import { useActiveTemporaryBudgets, useUpdateTemporaryBudgetSpent } from '@/hooks/use-temporary-budgets'
 import { useUser, usePartner } from '@/hooks/use-user'
 import { toast } from 'sonner'
-import { Loader2, CreditCard, ChevronDown, Check, Briefcase } from 'lucide-react'
+import { CreditCard, Check, Briefcase } from 'lucide-react'
 import { format } from 'date-fns'
 import { sv } from 'date-fns/locale'
 import { cn } from '@/lib/utils/cn'
+import { getErrorMessage } from '@/lib/utils/error-handler'
+import { formatCurrency } from '@/lib/utils/formatters'
+import { SaveButton } from '@/components/shared/save-button'
+import { CategoryQuickPicks } from './category-quick-picks'
 import type { Category } from '@/types'
 
 const expenseSchema = z.object({
@@ -31,15 +36,25 @@ const expenseSchema = z.object({
 
 type ExpenseFormData = z.infer<typeof expenseSchema>
 
-interface ExpenseFormProps {
-  onSuccess?: () => void
+/** Everything needed to send the expense, or put it back in the form. */
+interface ExpenseDraft {
+  data: ExpenseFormData
+  projectBudgetId: string | null
+  projectCategoryId: string | null
+  effectiveCategoryId: string
 }
 
-export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
+const QUICK_PICKS = 5
+/** How long the button shows that the expense was saved. */
+const SAVED_MS = 1400
+
+export function ExpenseForm() {
   const { data: user } = useUser()
   const { data: partner } = usePartner()
-  const { fixed, variable, savings } = useCategoriesByType()
-  const createExpense = useCreateExpense()
+  const { fixed, variable, savings, isLoading: categoriesLoading } = useCategoriesByType()
+  const { data: frequentIds, isError: usageFailed } = useFrequentCategoryIds(user?.id)
+  const { data: mappings } = useCategoryMappings()
+  const createExpense = useCreateExpense({ errorToast: false })
   const router = useRouter()
   const { data: activeProjectBudgets } = useActiveTemporaryBudgets()
   const updateSpent = useUpdateTemporaryBudgetSpent()
@@ -49,6 +64,9 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [selectedProjectBudgetId, setSelectedProjectBudgetId] = useState<string | null>(null)
   const [selectedProjectCategoryId, setSelectedProjectCategoryId] = useState<string | null>(null)
+  const [justSaved, setJustSaved] = useState(false)
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const mounted = useRef(false)
   const amountInputRef = useRef<HTMLInputElement>(null)
   const categoryInputRef = useRef<HTMLInputElement>(null)
   const categoryDropdownRef = useRef<HTMLDivElement>(null)
@@ -78,7 +96,37 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
     if (isCCMEnabled && !form.getFieldState('is_ccm').isDirty) form.setValue('is_ccm', true)
   }, [isCCMEnabled, form])
   
-  const selectedCategory = allCategories.find(c => c.id === form.watch('category_id'))
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      clearTimeout(savedTimer.current)
+    }
+  }, [])
+
+  // The rules from the import, on what is being typed. Only a suggestion: a
+  // category or project the user picks always wins.
+  const description = form.watch('description')
+  const pickedCategoryId = form.watch('category_id')
+  const suggestion = useMemo(() => {
+    const match = findMatchingMapping(description.trim(), mappings ?? [])
+    const category = match && allCategories.find(c => c.id === match.category_id)
+    return category ? { category, mappingId: match.id } : null
+  }, [description, mappings, allCategories])
+  const isSuggested = !pickedCategoryId && !selectedProjectBudgetId && !!suggestion
+
+  const selectedCategory = isSuggested
+    ? suggestion.category
+    : allCategories.find(c => c.id === pickedCategoryId)
+
+  // Most used first. Topped up with variable categories for someone who has
+  // not registered much yet.
+  const quickPicks = useMemo(() => {
+    const used = (frequentIds ?? []).flatMap(id => allCategories.find(c => c.id === id) ?? [])
+    return [...new Set([...used, ...variable])]
+      .filter(c => !c.excludes_from_expense_total)
+      .slice(0, QUICK_PICKS)
+  }, [frequentIds, allCategories, variable])
 
   const selectedProject = activeProjectBudgets?.find(b => b.id === selectedProjectBudgetId)
   const selectedProjectCategory = selectedProject?.temporary_budget_categories?.find(c => c.id === selectedProjectCategoryId)
@@ -121,6 +169,13 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  // Shown on the last button when the choice is not one of the quick picks
+  const otherSelection = selectedProject
+    ? `📁 ${selectedProject.name}${selectedProjectCategory ? ` — ${selectedProjectCategory.name}` : ''}`
+    : selectedCategory && !quickPicks.includes(selectedCategory)
+      ? selectedCategory.name
+      : null
+
   const handleAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
     
@@ -145,6 +200,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
 
   const handleCategorySelect = (category: Category) => {
     form.setValue('category_id', category.id)
+    form.clearErrors('category_id')
     setSelectedProjectBudgetId(null)
     setSelectedProjectCategoryId(null)
     setCategorySearch('')
@@ -153,6 +209,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
 
   const handleProjectSelect = (budgetId: string, categoryId?: string) => {
     const budget = activeProjectBudgets?.find(b => b.id === budgetId)
+    form.clearErrors('category_id')
     setSelectedProjectBudgetId(budgetId)
     setSelectedProjectCategoryId(categoryId || null)
     if (budget?.linked_category_id) {
@@ -173,59 +230,116 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
     }
   }
 
-  async function onSubmit(data: ExpenseFormData) {
+  function clearForm() {
+    setAmountDisplay('')
+    setCategorySearch('')
+    setSelectedProjectBudgetId(null)
+    setSelectedProjectCategoryId(null)
+    form.reset({
+      amount: 0,
+      description: '',
+      category_id: '',
+      date: format(new Date(), 'yyyy-MM-dd'),
+      is_ccm: isCCMEnabled, // Default to true if CCM is enabled
+      cost_assignment: 'shared', // Default: delad 50/50
+    })
+  }
+
+  function restoreForm(draft: ExpenseDraft) {
+    clearTimeout(savedTimer.current)
+    setJustSaved(false)
+    setAmountDisplay(draft.data.amount.toString())
+    setSelectedProjectBudgetId(draft.projectBudgetId)
+    setSelectedProjectCategoryId(draft.projectCategoryId)
+    form.reset(draft.data)
+  }
+
+  /** Sends the expense while the form is already free for the next one. */
+  async function send(draft: ExpenseDraft) {
+    try {
+      await createExpense.mutateAsync({
+        ...draft.data,
+        category_id: draft.effectiveCategoryId,
+        user_id: user?.id || '',
+        temporary_budget_id: draft.projectBudgetId,
+        temporary_budget_category_id: draft.projectCategoryId,
+      })
+    } catch (error) {
+      const message = getErrorMessage('expense', 'create', error)
+      const { amount, description, category_id } = form.getValues()
+      const isFormFree = mounted.current && !amount && !description && !category_id
+      if (isFormFree) {
+        restoreForm(draft)
+        toast.error(message, { description: 'Det du skrev ligger kvar i formuläret.' })
+      } else {
+        // The user has moved on, so the expense waits in the message instead
+        setJustSaved(false)
+        toast.error(message, {
+          description: `${draft.data.description}, ${formatCurrency(draft.data.amount)} är inte sparad.`,
+          duration: Infinity,
+          action: { label: 'Försök igen', onClick: () => void send(draft) },
+        })
+      }
+      return
+    }
+
+    // The expense is saved by now, so a failure here must not offer to save it again
+    if (draft.projectBudgetId) {
+      updateSpent.mutateAsync(draft.projectBudgetId).catch(() => {
+        toast.error('Utgiften är sparad, men projektets summa kunde inte uppdateras')
+      })
+    }
+  }
+
+  function onSubmit(data: ExpenseFormData) {
     // Dismiss keyboard on mobile by blurring active element
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur()
     }
 
-    try {
-      const projectBudget = activeProjectBudgets?.find(b => b.id === selectedProjectBudgetId)
-      const effectiveCategoryId = projectBudget?.linked_category_id || data.category_id || null
+    const projectBudget = activeProjectBudgets?.find(b => b.id === selectedProjectBudgetId)
+    const effectiveCategoryId = projectBudget?.linked_category_id || data.category_id || (isSuggested && suggestion.category.id)
 
+    if (!effectiveCategoryId) {
       // Every expense needs a budget category. A project not linked to the
       // monthly budget has none, and this form has no second picker for it:
       // send the user to the project page, which asks for one.
-      if (projectBudget && !effectiveCategoryId) {
+      if (projectBudget) {
         toast.error('Välj budgetkategori på projektsidan', {
           description: `${projectBudget.name} är inte kopplat till månadsbudgeten, så utgiften behöver en budgetkategori.`,
           action: { label: 'Öppna projektet', onClick: () => router.push(`/budget/project/${projectBudget.id}`) },
         })
-        return
+      } else {
+        form.setError('category_id', { message: 'Välj en kategori' })
       }
-
-      await createExpense.mutateAsync({
-        ...data,
-        category_id: effectiveCategoryId,
-        user_id: user?.id || '',
-        temporary_budget_id: selectedProjectBudgetId,
-        temporary_budget_category_id: selectedProjectCategoryId,
-      })
-
-      if (selectedProjectBudgetId) {
-        await updateSpent.mutateAsync(selectedProjectBudgetId)
-      }
-
-      toast.success('Utgift sparad! 💰')
-      setAmountDisplay('')
-      setCategorySearch('')
-      setSelectedProjectBudgetId(null)
-      setSelectedProjectCategoryId(null)
-      form.reset({
-        amount: 0,
-        description: '',
-        category_id: '',
-        date: format(new Date(), 'yyyy-MM-dd'),
-        is_ccm: isCCMEnabled, // Default to true if CCM is enabled
-        cost_assignment: 'shared', // Default: delad 50/50
-      })
-      if (amountInputRef.current) {
-        amountInputRef.current.focus()
-      }
-      onSuccess?.()
-    } catch {
-      toast.error('Kunde inte spara utgift')
+      return
     }
+
+    if (isSuggested) incrementMappingHit(suggestion.mappingId).catch(() => {})
+    void send({
+      data,
+      projectBudgetId: selectedProjectBudgetId,
+      projectCategoryId: selectedProjectCategoryId,
+      effectiveCategoryId,
+    })
+
+    triggerHaptic('medium').catch(() => {})
+    clearForm()
+    setJustSaved(true)
+    clearTimeout(savedTimer.current)
+    savedTimer.current = setTimeout(() => setJustSaved(false), SAVED_MS)
+    // With a keyboard, go straight to the next amount. On a phone that would
+    // slide the keyboard up over the confirmation.
+    if (window.matchMedia('(pointer: fine)').matches) amountInputRef.current?.focus()
+  }
+
+  // A second tap on the button would only complain about the emptied form
+  function handleFormSubmit(e: React.FormEvent<HTMLFormElement>) {
+    if (justSaved && !form.getValues('amount')) {
+      e.preventDefault()
+      return
+    }
+    void form.handleSubmit(onSubmit)(e)
   }
 
   const hasFilteredResults = filteredCategories.variable.length > 0 ||
@@ -237,7 +351,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
   const inputStyles = "w-full h-11 px-4 rounded-xl bg-muted text-sm transition-colors focus:outline-none focus:ring-0 focus:border-0"
 
   return (
-    <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleFormSubmit} className="space-y-4">
       {/* Amount - Compact centered input */}
       <div className="rounded-xl bg-hb-sage/20 py-5 px-6">
         <p className="text-muted-foreground text-xs text-center mb-2">Belopp</p>
@@ -291,36 +405,36 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
 
       {/* Category - Searchable dropdown */}
       <div className="space-y-2" ref={categoryDropdownRef}>
-        <Label className="text-muted-foreground text-sm">Kategori</Label>
+        <div className="flex items-baseline justify-between gap-3">
+          <Label className="text-muted-foreground text-sm">Kategori</Label>
+          {isSuggested && <span className="text-xs text-muted-foreground">Vald utifrån beskrivningen</span>}
+        </div>
+        <CategoryQuickPicks
+          categories={quickPicks}
+          selectedId={selectedProject ? null : selectedCategory?.id ?? null}
+          onSelect={handleCategorySelect}
+          isLoading={categoriesLoading || (!frequentIds && !usageFailed)}
+          otherLabel={otherSelection}
+          open={categoryOpen}
+          onToggle={() => {
+            setCategoryOpen(!categoryOpen)
+            if (!categoryOpen) setTimeout(() => categoryInputRef.current?.focus(), 0)
+          }}
+        />
         <div className="relative">
-          <div
-            className={cn(inputStyles, "flex items-center justify-between cursor-pointer")}
-            onClick={() => {
-              setCategoryOpen(true)
-              setTimeout(() => categoryInputRef.current?.focus(), 0)
-            }}
-          >
-            {categoryOpen ? (
-              <input
-                ref={categoryInputRef}
-                type="text"
-                placeholder="Sök kategori..."
-                value={categorySearch}
-                onChange={(e) => setCategorySearch(e.target.value)}
-                className="flex-1 bg-transparent text-base placeholder:text-muted-foreground/50"
-                style={{ outline: 'none', boxShadow: 'none', border: 'none' }}
-                onClick={(e) => e.stopPropagation()}
-              />
-            ) : (
-              <span className={cn(!selectedCategory && !selectedProject && "text-muted-foreground/50")}>
-                {selectedProject
-                  ? `📁 ${selectedProject.name}${selectedProjectCategory ? ` — ${selectedProjectCategory.name}` : ''}`
-                  : selectedCategory?.name || 'Välj kategori'}
-              </span>
-            )}
-            <ChevronDown className={cn("w-4 h-4 text-muted-foreground transition-transform", categoryOpen && "rotate-180")} />
-          </div>
-          
+          {categoryOpen && (
+            <input
+              ref={categoryInputRef}
+              type="text"
+              aria-label="Sök kategori"
+              placeholder="Sök kategori..."
+              value={categorySearch}
+              onChange={(e) => setCategorySearch(e.target.value)}
+              className={cn(inputStyles, "text-base placeholder:text-muted-foreground/50")}
+              style={{ outline: 'none', boxShadow: 'none', border: 'none' }}
+            />
+          )}
+
           {categoryOpen && (
             <div className="absolute z-50 w-full mt-2 bg-white dark:bg-card rounded-xl shadow-lg border border-border max-h-64 overflow-y-auto">
               {!hasFilteredResults ? (
@@ -342,7 +456,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
                           className="w-full px-4 py-3 text-left hover:bg-muted/50 flex items-center justify-between transition-colors"
                         >
                           <span>{cat.name}</span>
-                          {form.watch('category_id') === cat.id && !selectedProjectBudgetId && (
+                          {selectedCategory?.id === cat.id && !selectedProjectBudgetId && (
                             <Check className="w-4 h-4 text-hb-cognac" />
                           )}
                         </button>
@@ -362,7 +476,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
                           className="w-full px-4 py-3 text-left hover:bg-muted/50 flex items-center justify-between transition-colors"
                         >
                           <span>{cat.name}</span>
-                          {form.watch('category_id') === cat.id && !selectedProjectBudgetId && (
+                          {selectedCategory?.id === cat.id && !selectedProjectBudgetId && (
                             <Check className="w-4 h-4 text-hb-cognac" />
                           )}
                         </button>
@@ -382,7 +496,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
                           className="w-full px-4 py-3 text-left hover:bg-muted/50 flex items-center justify-between transition-colors"
                         >
                           <span>{cat.name}</span>
-                          {form.watch('category_id') === cat.id && !selectedProjectBudgetId && (
+                          {selectedCategory?.id === cat.id && !selectedProjectBudgetId && (
                             <Check className="w-4 h-4 text-hb-cognac" />
                           )}
                         </button>
@@ -432,7 +546,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
             </div>
           )}
         </div>
-        {form.formState.errors.category_id && (
+        {form.formState.errors.category_id && !selectedCategory && !selectedProject && (
           <p className="text-destructive text-xs">
             {form.formState.errors.category_id.message}
           </p>
@@ -521,20 +635,7 @@ export function ExpenseForm({ onSuccess }: ExpenseFormProps) {
       )}
 
       {/* Submit */}
-      <Button
-        type="submit"
-        className="w-full h-11"
-        disabled={createExpense.isPending}
-      >
-        {createExpense.isPending ? (
-          <>
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            Sparar...
-          </>
-        ) : (
-          'Spara utgift'
-        )}
-      </Button>
+      <SaveButton saved={justSaved} label="Spara utgift" savedLabel="Sparad" />
     </form>
   )
 }
