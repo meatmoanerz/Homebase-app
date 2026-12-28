@@ -9,99 +9,87 @@ export interface PaymentSplit {
   hasWarning: boolean
 }
 
+/** Whose purchase it is, seen from the two of you ('outlay' = Utlägg, with its own shares). */
+export type CardExpenseKind = 'user' | 'partner' | 'shared' | 'outlay'
+
+export interface CardExpenseSplit {
+  kind: CardExpenseKind
+  user: number
+  partner: number
+  /** What the purchase adds to the invoice */
+  total: number
+  /** Part of the shares above that is collected from others by Swish (outlays) */
+  userSwish: number
+  partnerSwish: number
+}
+
+/** What each of you pays of one card purchase. */
+export function splitCardExpense(expense: ExpenseWithCategory, userId: string): CardExpenseSplit {
+  const ownerIsUser = expense.user_id === userId
+  const amount = expense.amount
+  let user = 0
+  let partner = 0
+
+  const hasStoredShares =
+    expense.is_group_purchase &&
+    (expense.group_purchase_user_share != null || expense.group_purchase_partner_share != null)
+
+  if (hasStoredShares) {
+    // user_share/partner_share are from the perspective of the expense owner (expense.user_id)
+    const ownerShare = expense.group_purchase_user_share || 0
+    const otherShare = expense.group_purchase_partner_share || 0
+    user = ownerIsUser ? ownerShare : otherShare
+    partner = ownerIsUser ? otherShare : ownerShare
+  } else if (expense.cost_assignment === 'shared') {
+    user = amount / 2
+    partner = amount / 2
+  } else if (expense.cost_assignment === 'personal') {
+    if (ownerIsUser) user = amount
+    else partner = amount
+  } else if (expense.cost_assignment === 'partner') {
+    // 'partner' = den andra personen relativt utgiftens ägare
+    if (ownerIsUser) partner = amount
+    else user = amount
+  }
+
+  if (!expense.is_group_purchase) {
+    const kind = expense.cost_assignment === 'shared'
+      ? 'shared'
+      : (expense.cost_assignment === 'personal') === ownerIsUser ? 'user' : 'partner'
+    return { kind, user, partner, total: amount, userSwish: 0, partnerSwish: 0 }
+  }
+
+  // Whoever collects the Swish payments pays that part of the invoice
+  const swish = expense.group_purchase_swish_amount || 0
+  const recipient = expense.group_purchase_swish_recipient
+  const userSwish = recipient === 'user' ? swish : recipient === 'shared' ? swish / 2 : 0
+  const partnerSwish = recipient === 'partner' ? swish : recipient === 'shared' ? swish / 2 : 0
+  return {
+    kind: 'outlay',
+    user: user + userSwish,
+    partner: partner + partnerSwish,
+    total: expense.group_purchase_total || amount,
+    userSwish,
+    partnerSwish,
+  }
+}
+
 export function calculatePaymentSplit(
   expenses: ExpenseWithCategory[],
   actualInvoiceAmount: number,
   userId: string,
   partnerId: string | null
 ): PaymentSplit {
-  let userPersonal = 0
-  let userShared = 0
-  let userSwishResponsibility = 0
-  let partnerPersonal = 0
-  let partnerShared = 0
-  let partnerSwishResponsibility = 0
+  let userRegistered = 0
+  let partnerRegistered = 0
+  let registeredTotal = 0
 
   expenses.forEach((expense) => {
-    const amount = expense.amount
-
-    // Handle group purchases (utlägg) separately
-    if (expense.is_group_purchase) {
-      const swishAmount = expense.group_purchase_swish_amount || 0
-      const swishRecipient = expense.group_purchase_swish_recipient
-      const hasStoredShares =
-        expense.group_purchase_user_share != null || expense.group_purchase_partner_share != null
-
-      if (hasStoredShares) {
-        // Use the exact stored shares. user_share/partner_share are from the
-        // perspective of the expense owner (expense.user_id).
-        const ownerShare = expense.group_purchase_user_share || 0
-        const otherShare = expense.group_purchase_partner_share || 0
-        if (expense.user_id === userId) {
-          userPersonal += ownerShare
-          partnerPersonal += otherShare
-        } else {
-          partnerPersonal += ownerShare
-          userPersonal += otherShare
-        }
-      } else if (expense.cost_assignment === 'personal') {
-        if (expense.user_id === userId) {
-          userPersonal += amount
-        } else {
-          partnerPersonal += amount
-        }
-      } else if (expense.cost_assignment === 'shared') {
-        userShared += amount / 2
-        partnerShared += amount / 2
-      } else if (expense.cost_assignment === 'partner') {
-        // 'partner' = den andra personen relativt utgiftens ägare
-        if (expense.user_id === userId) {
-          partnerPersonal += amount
-        } else {
-          userPersonal += amount
-        }
-      }
-
-      // Add Swish responsibility based on recipient
-      if (swishRecipient === 'user') {
-        userSwishResponsibility += swishAmount
-      } else if (swishRecipient === 'partner') {
-        partnerSwishResponsibility += swishAmount
-      } else if (swishRecipient === 'shared') {
-        userSwishResponsibility += swishAmount / 2
-        partnerSwishResponsibility += swishAmount / 2
-      }
-
-      return // Skip normal processing
-    }
-
-    // Normal expense processing
-    if (expense.cost_assignment === 'personal') {
-      if (expense.user_id === userId) {
-        userPersonal += amount
-      } else {
-        partnerPersonal += amount
-      }
-    } else if (expense.cost_assignment === 'shared') {
-      userShared += amount / 2
-      partnerShared += amount / 2
-    } else if (expense.cost_assignment === 'partner') {
-      // 'partner' = den andra personen relativt utgiftens ägare
-      if (expense.user_id === userId) {
-        partnerPersonal += amount
-      } else {
-        userPersonal += amount
-      }
-    }
+    const split = splitCardExpense(expense, userId)
+    userRegistered += split.user
+    partnerRegistered += split.partner
+    registeredTotal += split.total
   })
-
-  // For group purchases, use group_purchase_total for invoice matching
-  const registeredTotal = expenses.reduce((sum, exp) => {
-    if (exp.is_group_purchase) {
-      return sum + (exp.group_purchase_total || exp.amount)
-    }
-    return sum + exp.amount
-  }, 0)
 
   const unregisteredDifference = actualInvoiceAmount - registeredTotal
   // Jämför avrundat till hela kronor — samma precision som visas i UI:t.
@@ -126,8 +114,8 @@ export function calculatePaymentSplit(
   const partnerUnregistered = unregisteredDifference > 0 ? unregisteredDifference / 2 : 0
 
   return {
-    userAmount: userPersonal + userShared + userSwishResponsibility + userUnregistered,
-    partnerAmount: partnerPersonal + partnerShared + partnerSwishResponsibility + partnerUnregistered,
+    userAmount: userRegistered + userUnregistered,
+    partnerAmount: partnerRegistered + partnerUnregistered,
     unregisteredDifference: Math.max(0, unregisteredDifference),
     registeredTotal,
     actualInvoice: actualInvoiceAmount,

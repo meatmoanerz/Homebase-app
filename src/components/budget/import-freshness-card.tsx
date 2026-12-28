@@ -18,6 +18,8 @@ interface ImportFreshnessCardProps {
   partnerName?: string
 }
 
+const shortDate = (date: string) => format(parseISO(date), 'd MMM', { locale: sv })
+
 const dismissKey = (period: string) => `import-freshness-dismissed-${period}`
 
 function readDismissed(period: string): boolean {
@@ -53,6 +55,7 @@ export function ImportFreshnessCard({ period, userId, userName, partnerName }: I
   }
 
   const ownerLabel = (id: string) => (id === userId ? userName : partnerName ?? 'Partner')
+  const hasOther = stale.some((s) => s.otherCount > 0)
   const banks = Array.from(new Set(stale.map((s) => s.bank)))
 
   return (
@@ -63,19 +66,25 @@ export function ImportFreshnessCard({ period, userId, userName, partnerName }: I
             <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium">Ladda upp senaste transaktionerna</p>
-            <ul className="mt-1.5 space-y-0.5 text-xs">
+            <p className="text-sm font-medium">Ladda upp senaste bankfilen</p>
+            <ul className="mt-1.5 space-y-1.5 text-xs">
               {stale.map((s) => (
                 <li key={`${s.userId}-${s.bank}`} className="flex flex-wrap gap-x-1.5">
                   <span className="font-medium">{partnerName ? `${ownerLabel(s.userId)} · ${s.bank}` : s.bank}</span>
                   <span className="text-muted-foreground">
-                    t.o.m. {format(parseISO(s.coveredThrough), 'd MMM', { locale: sv })}, saknar från {format(parseISO(s.missingFrom), 'd MMM', { locale: sv })}
+                    filen når till {shortDate(s.coveredThrough)}
                   </span>
+                  {s.otherCount > 0 && s.otherLatest && (
+                    <span className="basis-full text-muted-foreground">
+                      {s.otherCount === 1 ? '1 köp' : `${s.otherCount} köp`} har kommit in efter det utan fil, senast {shortDate(s.otherLatest)}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
             <p className="text-xs text-muted-foreground mt-1.5">
-              Förra periodens utfall bygger på transaktionerna. Ladda upp från {banks.join(', ')} först, annars ser utfallet mindre ut än det var.
+              {hasOther && 'Apple Pay fångar bara köp med telefonen. Abonnemang, köp på nätet och köp med ett extrakort kommer med filen. '}
+              Ladda upp från {banks.join(', ')} först, annars ser förra periodens utfall mindre ut än det var.
             </p>
             <Link
               href="/import"

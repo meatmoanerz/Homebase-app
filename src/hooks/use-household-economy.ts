@@ -8,7 +8,12 @@ import { useUser, usePartner } from '@/hooks/use-user'
 import { useHouseholdMonthlyIncomes } from '@/hooks/use-monthly-incomes'
 import { useBudgetByPeriod } from '@/hooks/use-budgets'
 import { useCategories } from '@/hooks/use-categories'
+import { useCCMExpenses } from '@/hooks/use-expenses'
+import { useCCMInvoices } from '@/hooks/use-ccm-invoices'
+import { useCreditCards } from '@/hooks/use-credit-cards'
+import { getCreditCardAmountsForBudget } from '@/lib/utils/credit-cards'
 import { computeSharedAccountSummary } from '@/lib/household/shared-account'
+import { cardInvoiceBreakdown, personRows, type Person } from '@/lib/household/transfer-breakdown'
 import {
   computeIncomeSplit,
   resolveHouseholdSettings,
@@ -17,6 +22,8 @@ import {
   type HouseholdSettings,
   type HouseholdSettingsRow,
 } from '@/lib/household/economy'
+
+const CARD_CATEGORY = 'Kreditkort'
 
 /**
  * All household settings rows visible to the household (own + partner via RLS),
@@ -256,4 +263,46 @@ export function useHouseholdSettlement(period: string) {
   }, [checks, economy.settings.model, economy.incomeSplit.equalization, summary, user, partner])
 
   return { ...economy, budget, budgetLoading, summary, steps }
+}
+
+/** How one person's transfers for a period add up, card invoices included (the "Så räknas det" page). */
+export function useTransferBreakdown(period: string, person: Person) {
+  const { data: user } = useUser()
+  const { data: partner } = usePartner()
+  const settlement = useHouseholdSettlement(period)
+  const { data: categories = [] } = useCategories()
+  const { data: expenses = [], isPending: expensesPending } = useCCMExpenses()
+  const { data: invoices = [], isPending: invoicesPending } = useCCMInvoices()
+  const { data: cards = [], isPending: cardsPending } = useCreditCards()
+  const { summary } = settlement
+
+  const rows = useMemo(() => personRows(summary, person), [summary, person])
+  // The partner's budget carries the partner's category ids, so go by name too
+  const cardRow = useMemo(() => {
+    const ids = new Set(categories.filter((c) => c.name === CARD_CATEGORY).map((c) => c.id))
+    return rows.find((r) => ids.has(r.id) || r.name === CARD_CATEGORY) ?? null
+  }, [rows, categories])
+  const costRows = useMemo(() => rows.filter((r) => r !== cardRow), [rows, cardRow])
+
+  const invoiceParts = useMemo(() => {
+    if (!user) return []
+    return getCreditCardAmountsForBudget({
+      budgetPeriod: period,
+      cards,
+      expenses,
+      invoices,
+      userId: user.id,
+      partnerId: partner?.id ?? null,
+      salaryDay: user.salary_day || 25,
+    }).parts.map((part) => cardInvoiceBreakdown(part, user.id, person))
+  }, [user, partner, period, cards, expenses, invoices, person])
+
+  return {
+    ...settlement,
+    rows,
+    cardRow,
+    costRows,
+    invoiceParts,
+    isLoading: settlement.isLoading || settlement.budgetLoading || expensesPending || invoicesPending || cardsPending,
+  }
 }

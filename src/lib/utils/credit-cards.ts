@@ -117,6 +117,8 @@ export interface CreditCardBudgetPart {
   source: 'faktura' | 'registrerat'
   userAmount: number
   partnerAmount: number
+  /** Köpen på fakturan */
+  expenses: ExpenseWithCategory[]
 }
 
 /**
@@ -159,6 +161,7 @@ export function getCreditCardAmountsForBudget(params: {
         source: invoiceAmount > 0 ? 'faktura' : 'registrerat',
         userAmount: split.userAmount,
         partnerAmount: split.partnerAmount,
+        expenses: periodExpenses,
       })
     })
   })

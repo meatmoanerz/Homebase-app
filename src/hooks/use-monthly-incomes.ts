@@ -72,8 +72,8 @@ export function useHouseholdMonthlyIncomes(period?: string) {
           period: income.period,
           name: income.name,
           amount: income.amount,
-          is_own: true,
-          owner_name: user?.first_name || 'Du',
+          is_own: income.user_id === user?.id,
+          owner_name: income.user_id === user?.id ? user?.first_name || 'Du' : '',
           created_at: income.created_at,
         })) as HouseholdMonthlyIncome[]
       }
@@ -81,6 +81,8 @@ export function useHouseholdMonthlyIncomes(period?: string) {
       return data as HouseholdMonthlyIncome[]
     },
     enabled: !!user,
+    // Your partner may have just saved theirs on another phone
+    staleTime: 0,
   })
 }
 

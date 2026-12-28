@@ -39,6 +39,8 @@ import { formatCurrency, formatPercentage } from '@/lib/utils/formatters'
 import { formatPeriodDisplay, formatPeriodMonth, getCurrentBudgetPeriod, getNextPeriods, getPeriodDates, shiftPeriod } from '@/lib/utils/budget-period'
 import { budgetCardPart } from '@/lib/utils/budget-split'
 import { actualsByCategoryName, type CategoryActual } from '@/lib/budget/previous-actuals'
+import { applyIncomeEdits, readIncomeEdits, resolvePeriodIncomes, type IncomeEdits } from '@/lib/budget/period-incomes'
+import { BudgetIncomeRows } from '@/components/budget/budget-income-rows'
 import { ImportFreshnessCard } from '@/components/budget/import-freshness-card'
 import { toast } from 'sonner'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -107,14 +109,6 @@ function shownCardPart(item: BudgetItemState): number {
   return Math.min(item.ccmAmount ?? 0, item.total || 0)
 }
 
-// Income state for editable amounts
-interface IncomeState {
-  id: string
-  name: string
-  amount: number
-  isUser: boolean
-}
-
 export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   const router = useRouter()
   const supabase = createClient()
@@ -145,10 +139,9 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
     savings: true,
   })
   const [budgetItems, setBudgetItems] = useState<Record<string, BudgetItemState>>({})
-  const [incomes, setIncomes] = useState<IncomeState[]>([])
+  const [incomeEdits, setIncomeEdits] = useState<IncomeEdits>({})
   const [saving, setSaving] = useState(false)
   const [initialized, setInitialized] = useState(false)
-  const [incomesInitialized, setIncomesInitialized] = useState(false)
   
   // Previous budget states
   const [showPreviousValues, setShowPreviousValues] = useState(false)
@@ -156,8 +149,18 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const { data: previousBudget, isLoading: previousBudgetLoading } = usePreviousBudget(period)
 
-  // Monthly incomes for the selected period (preferred over static incomes)
-  const { data: monthlyIncomes, isLoading: monthlyIncomesLoading } = useHouseholdMonthlyIncomes(period)
+  // Incomes follow what is saved for the period; only amounts typed here are
+  // kept on top. isPending, not isLoading: the query waits for the user, and a
+  // waiting query must not read as "nothing saved" (that showed the preset pay).
+  const { data: monthlyIncomes, isPending: monthlyIncomesPending } = useHouseholdMonthlyIncomes(period)
+  const incomesPending = monthlyIncomesPending || !householdData
+  const sourceIncomes = useMemo(
+    () => incomesPending
+      ? []
+      : resolvePeriodIncomes(monthlyIncomes ?? [], householdData?.userIncomes ?? [], householdData?.partnerIncomes ?? []),
+    [incomesPending, monthlyIncomes, householdData]
+  )
+  const incomes = useMemo(() => applyIncomeEdits(sourceIncomes, incomeEdits), [sourceIncomes, incomeEdits])
 
   // Kreditkort: fakturor (alla kort) som betalas i perioden, med split per person
   const { data: ccmInvoices = [], isLoading: ccmInvoicesLoading } = useCCMInvoices()
@@ -292,17 +295,17 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
       const draftKey = getDraftKey(period)
       const draft = { 
         budgetItems, 
-        incomes: incomes.map(inc => ({ id: inc.id, amount: inc.amount })),
+        incomes: incomeEdits,
         savedAt: new Date().toISOString() 
       }
       localStorage.setItem(draftKey, JSON.stringify(draft))
-      lastSavedRef.current = JSON.stringify({ budgetItems, incomes: incomes.map(inc => ({ id: inc.id, amount: inc.amount })) })
+      lastSavedRef.current = JSON.stringify({ budgetItems, incomes: incomeEdits })
       return true
     } catch (e) {
       console.error('Failed to save draft:', e)
       return false
     }
-  }, [budgetItems, incomes, period, existingBudget, initialized, draftLoaded, getDraftKey])
+  }, [budgetItems, incomeEdits, period, existingBudget, initialized, draftLoaded, getDraftKey])
   
   // Auto-save draft to localStorage (debounced, silent)
   useEffect(() => {
@@ -310,7 +313,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
     if (existingBudget || !initialized || !draftLoaded || periodChanged) return
     
     // Create a string representation to compare
-    const currentState = JSON.stringify({ budgetItems, incomes: incomes.map(inc => ({ id: inc.id, amount: inc.amount })) })
+    const currentState = JSON.stringify({ budgetItems, incomes: incomeEdits })
     
     // Don't save if nothing has changed
     if (currentState === lastSavedRef.current) return
@@ -330,7 +333,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
         clearTimeout(saveTimeoutRef.current)
       }
     }
-  }, [budgetItems, incomes, existingBudget, initialized, draftLoaded, saveDraft, periodChanged])
+  }, [budgetItems, incomeEdits, existingBudget, initialized, draftLoaded, saveDraft, periodChanged])
   
   // Save draft and show toast when leaving page
   useEffect(() => {
@@ -362,13 +365,13 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
     // Save current draft before switching (silent)
     if (initialized && !existingBudget) {
       const hasData = Object.keys(budgetItems).some(k => budgetItems[k].total > 0) ||
-                      incomes.some(inc => inc.amount > 0)
+                      Object.keys(incomeEdits).length > 0
       if (hasData) {
         try {
           const currentDraftKey = getDraftKey(period)
           const draft = { 
             budgetItems, 
-            incomes: incomes.map(inc => ({ id: inc.id, amount: inc.amount })),
+            incomes: incomeEdits,
             savedAt: new Date().toISOString() 
           }
           localStorage.setItem(currentDraftKey, JSON.stringify(draft))
@@ -380,7 +383,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
     
     setPeriod(newPeriod)
     setPeriodChanged(true)
-  }, [period, budgetItems, incomes, initialized, existingBudget, getDraftKey])
+  }, [period, budgetItems, incomeEdits, initialized, existingBudget, getDraftKey])
   
   // Load draft when period changes
   useEffect(() => {
@@ -412,39 +415,15 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
           })
           setBudgetItems(items)
 
-          // Load incomes from draft if available
-          if (draft.incomes && Array.isArray(draft.incomes)) {
-            const draftIncomeMap = new Map<string, number>(draft.incomes.map((i: {id: string, amount: number}) => [i.id, i.amount]))
-            const restoredIncomes: IncomeState[] = []
-
-            householdData.userIncomes.forEach(inc => {
-              restoredIncomes.push({
-                id: inc.id,
-                name: inc.name,
-                amount: draftIncomeMap.has(inc.id) ? (draftIncomeMap.get(inc.id) ?? inc.amount) : inc.amount,
-                isUser: true,
-              })
-            })
-
-            householdData.partnerIncomes.forEach(inc => {
-              restoredIncomes.push({
-                id: inc.id,
-                name: inc.name,
-                amount: draftIncomeMap.has(inc.id) ? (draftIncomeMap.get(inc.id) ?? inc.amount) : inc.amount,
-                isUser: false,
-              })
-            })
-
-            setIncomes(restoredIncomes)
-          }
-          
-          lastSavedRef.current = JSON.stringify({ budgetItems: items, incomes: draft.incomes || [] })
+          const draftEdits = readIncomeEdits(draft.incomes)
+          setIncomeEdits(draftEdits)
+          lastSavedRef.current = JSON.stringify({ budgetItems: items, incomes: draftEdits })
           setPeriodChanged(false)
           return
         }
       }
       
-      // No draft - use category defaults with auto-fill from loans and CCM and reset incomes to database values
+      // No draft - use category defaults with auto-fill from loans and CCM, and no typed incomes
       const items: Record<string, BudgetItemState> = {}
       allCategories.forEach(cat => {
         let defaultValue = cat.default_value || 0
@@ -476,82 +455,16 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
       })
       setBudgetItems(items)
 
-      // Reset incomes to original database values
-      const originalIncomes: IncomeState[] = []
-      householdData.userIncomes.forEach(inc => {
-        originalIncomes.push({
-          id: inc.id,
-          name: inc.name,
-          amount: inc.amount,
-          isUser: true,
-        })
-      })
-      householdData.partnerIncomes.forEach(inc => {
-        originalIncomes.push({
-          id: inc.id,
-          name: inc.name,
-          amount: inc.amount,
-          isUser: false,
-        })
-      })
-      setIncomes(originalIncomes)
-      
+      setIncomeEdits({})
+
       // Set lastSavedRef to the reset state so auto-save doesn't immediately trigger
-      lastSavedRef.current = JSON.stringify({ 
-        budgetItems: items, 
-        incomes: originalIncomes.map(inc => ({ id: inc.id, amount: inc.amount })) 
-      })
+      lastSavedRef.current = JSON.stringify({ budgetItems: items, incomes: {} })
     } catch (e) {
       console.error('Failed to load draft for new period:', e)
     }
     
     setPeriodChanged(false)
   }, [period, periodChanged, initialized, existingBudget, fixed, variable, savings, getDraftKey, householdData, loanTotals, buildCreditCardItem])
-
-  // Initialize incomes from database
-  // Prefer monthly incomes for the period if they exist, otherwise fall back to static incomes
-  useEffect(() => {
-    if (incomesInitialized || incomesLoading || monthlyIncomesLoading || !householdData) return
-
-    const allIncomes: IncomeState[] = []
-
-    // Check if we have monthly incomes for this period
-    const hasMonthlyIncomes = monthlyIncomes && monthlyIncomes.length > 0
-
-    if (hasMonthlyIncomes) {
-      // Use monthly incomes (preferred for budget accuracy)
-      monthlyIncomes.forEach(inc => {
-        allIncomes.push({
-          id: inc.id,
-          name: inc.name,
-          amount: inc.amount,
-          isUser: inc.is_own,
-        })
-      })
-    } else {
-      // Fall back to static incomes if no monthly incomes exist
-      householdData.userIncomes.forEach(inc => {
-        allIncomes.push({
-          id: inc.id,
-          name: inc.name,
-          amount: inc.amount,
-          isUser: true,
-        })
-      })
-
-      householdData.partnerIncomes.forEach(inc => {
-        allIncomes.push({
-          id: inc.id,
-          name: inc.name,
-          amount: inc.amount,
-          isUser: false,
-        })
-      })
-    }
-
-    setIncomes(allIncomes)
-    setIncomesInitialized(true)
-  }, [householdData, incomesLoading, incomesInitialized, monthlyIncomes, monthlyIncomesLoading])
 
   // Initialize budget items from existing budget, draft, or category defaults
   useEffect(() => {
@@ -622,32 +535,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
             })
             setBudgetItems(items)
 
-            // Load incomes from draft if available
-            if (draft.incomes && Array.isArray(draft.incomes)) {
-              const draftIncomeMap = new Map<string, number>(draft.incomes.map((i: {id: string, amount: number}) => [i.id, i.amount]))
-              const restoredIncomes: IncomeState[] = []
-
-              householdData.userIncomes.forEach(inc => {
-                restoredIncomes.push({
-                  id: inc.id,
-                  name: inc.name,
-                  amount: draftIncomeMap.has(inc.id) ? (draftIncomeMap.get(inc.id) ?? inc.amount) : inc.amount,
-                  isUser: true,
-                })
-              })
-
-              householdData.partnerIncomes.forEach(inc => {
-                restoredIncomes.push({
-                  id: inc.id,
-                  name: inc.name,
-                  amount: draftIncomeMap.has(inc.id) ? (draftIncomeMap.get(inc.id) ?? inc.amount) : inc.amount,
-                  isUser: false,
-                })
-              })
-
-              setIncomes(restoredIncomes)
-              setIncomesInitialized(true)
-            }
+            setIncomeEdits(readIncomeEdits(draft.incomes))
 
             setInitialized(true)
             setDraftLoaded(true)
@@ -808,9 +696,9 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   const budgetUsage = totalIncome > 0 ? (totalBudgeted / totalIncome) * 100 : 0
 
   const updateIncome = (id: string, amount: number) => {
-    setIncomes(prev => prev.map(inc => 
-      inc.id === id ? { ...inc, amount } : inc
-    ))
+    const source = sourceIncomes.find(inc => inc.id === id)
+    if (!source) return
+    setIncomeEdits(prev => ({ ...prev, [id]: { amount, base: source.amount } }))
   }
 
   const updateItem = (categoryId: string, value: number) => {
@@ -1385,107 +1273,41 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
                 className="overflow-hidden"
               >
                 <div className="px-4 pb-4 space-y-3">
-                  {/* User incomes */}
-                  {incomes.filter(i => i.isUser).length > 0 && (
-                    <div className="space-y-2">
-                      {hasPartner && (
-                        <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                          <User className="w-3 h-3" /> {userName}
-                        </p>
-                      )}
-                      {incomes.filter(i => i.isUser).map(inc => (
-                        <div key={inc.id} className="flex items-center gap-3 p-2 rounded-lg bg-background/50">
-                          <span className="flex-1 text-sm truncate">{inc.name}</span>
-                          <div className="relative w-28">
-                            {periodAlreadyHasBudget ? (
-                              <div className="w-full h-9 px-3 pr-8 text-right text-sm rounded-lg bg-muted/30 flex items-center justify-end">
-                                <span className="font-medium">{inc.amount || 0}</span>
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                                  kr
-                                </span>
-                              </div>
-                            ) : (
-                              <>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={inc.amount || ''}
-                                  onChange={(e) => {
-                                    const value = parseInt(e.target.value.replace(/\D/g, ''), 10) || 0
-                                    updateIncome(inc.id, value)
-                                  }}
-                                  placeholder="0"
-                                  className="w-full h-9 px-3 pr-8 text-right text-sm rounded-lg bg-muted focus:outline-none focus:ring-1 focus:ring-hb-cognac"
-                                />
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                                  kr
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  
-                  {/* Partner incomes */}
-                  {hasPartner && incomes.filter(i => !i.isUser).length > 0 && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
-                        <User className="w-3 h-3" /> {partnerName}
-                      </p>
-                      {incomes.filter(i => !i.isUser).map(inc => (
-                        <div key={inc.id} className="flex items-center gap-3 p-2 rounded-lg bg-background/50">
-                          <span className="flex-1 text-sm truncate">{inc.name}</span>
-                          <div className="relative w-28">
-                            {periodAlreadyHasBudget ? (
-                              <div className="w-full h-9 px-3 pr-8 text-right text-sm rounded-lg bg-muted/30 flex items-center justify-end">
-                                <span className="font-medium">{inc.amount || 0}</span>
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                                  kr
-                                </span>
-                              </div>
-                            ) : (
-                              <>
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={inc.amount || ''}
-                                  onChange={(e) => {
-                                    const value = parseInt(e.target.value.replace(/\D/g, ''), 10) || 0
-                                    updateIncome(inc.id, value)
-                                  }}
-                                  placeholder="0"
-                                  className="w-full h-9 px-3 pr-8 text-right text-sm rounded-lg bg-muted focus:outline-none focus:ring-1 focus:ring-hb-cognac"
-                                />
-                                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                                  kr
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                  <BudgetIncomeRows
+                    incomes={incomes.filter(i => i.isUser)}
+                    personName={hasPartner ? userName : undefined}
+                    period={period}
+                    readOnly={periodAlreadyHasBudget}
+                    onUpdate={updateIncome}
+                  />
+                  {hasPartner && (
+                    <BudgetIncomeRows
+                      incomes={incomes.filter(i => !i.isUser)}
+                      personName={partnerName}
+                      period={period}
+                      readOnly={periodAlreadyHasBudget}
+                      onUpdate={updateIncome}
+                    />
                   )}
 
                   {incomes.length === 0 && (
                     <p className="text-sm text-muted-foreground text-center py-2">
-                      Inga inkomster registrerade. Lägg till inkomster i inställningar.
+                      {incomesPending ? 'Hämtar inkomster...' : 'Inga inkomster registrerade för perioden.'}
                     </p>
                   )}
 
                   {/* Summary: what each of you budgets with */}
                   {hasPartner && incomes.length > 0 && (
                     <div className="pt-2 border-t border-border/50 space-y-1.5 text-sm">
-                      <div className="flex justify-between">
-                        <div>
-                          <span className="text-muted-foreground">{userName}:</span>
-                          <span className="ml-1 font-medium">{formatCurrency(userIncome - equalization)}</span>
+                      <p className="text-xs font-medium text-muted-foreground">Att budgetera med</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="rounded-xl bg-hb-tim-soft px-3 py-2">
+                          <p className="text-xs text-muted-foreground">{userName}</p>
+                          <Amount value={incomeSplit.userBucket} className="font-semibold" />
                         </div>
-                        <div>
-                          <span className="text-muted-foreground">{partnerName}:</span>
-                          <span className="ml-1 font-medium">{formatCurrency(partnerIncome + equalization)}</span>
+                        <div className="rounded-xl bg-hb-amanda-soft px-3 py-2">
+                          <p className="text-xs text-muted-foreground">{partnerName}</p>
+                          <Amount value={incomeSplit.partnerBucket} className="font-semibold" />
                         </div>
                       </div>
                       {householdSettings.model === 'equal' && (

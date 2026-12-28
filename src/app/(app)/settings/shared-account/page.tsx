@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { ArrowLeft, ChevronRight, Info } from 'lucide-react'
+import { ArrowLeft, Calculator, ChevronRight, Info } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -115,6 +115,22 @@ function SharedAccountView() {
           swishAmount={steps.find((s) => s.id === 'equalize')?.amount}
           onToggle={(step) => toggleCheck.mutate({ period, step: step.id, done: !step.done })}
         />
+      )}
+
+      {hasPartner && budget && summary.total > 0 && (
+        <Link
+          href={`/settings/shared-account/breakdown?period=${period}`}
+          className="flex items-center gap-3 rounded-[24px] bg-surface px-4 py-3.5 hover:bg-surface-hover transition-colors"
+        >
+          <span className="w-9 h-9 rounded-full bg-background flex items-center justify-center shrink-0">
+            <Calculator className="w-4 h-4 text-hb-cognac" aria-hidden="true" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-semibold">Så räknas det</span>
+            <span className="block text-xs text-muted-foreground">Vad var och en betalar, kostnad för kostnad och köp för köp på kortet</span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-muted-foreground/60" aria-hidden="true" />
+        </Link>
       )}
 
       {hasPartner && (

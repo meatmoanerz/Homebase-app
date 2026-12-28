@@ -50,6 +50,7 @@ export function useCreateIncome() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incomes'] })
+      queryClient.invalidateQueries({ queryKey: ['household-income-details'] })
     },
   })
 }
@@ -72,6 +73,7 @@ export function useUpdateIncome() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incomes'] })
+      queryClient.invalidateQueries({ queryKey: ['household-income-details'] })
     },
   })
 }
@@ -91,6 +93,7 @@ export function useDeleteIncome() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['incomes'] })
+      queryClient.invalidateQueries({ queryKey: ['household-income-details'] })
       queryClient.invalidateQueries({ queryKey: ['household-income'] })
     },
   })

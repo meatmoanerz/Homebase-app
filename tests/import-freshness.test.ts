@@ -9,7 +9,7 @@ const upload = (day: number, hour = 18) => new Date(2026, 10, day, hour, 0).toIS
 
 test('a file through the 21st on the 23rd is missing the 22nd', () => {
   const stale = findStaleBanks([{ user_id: 'tim', bank: 'Swedbank', latest_date: '2026-11-21', last_upload: upload(21) }], today)
-  assert.deepEqual(stale, [{ userId: 'tim', bank: 'Swedbank', coveredThrough: '2026-11-21', missingFrom: '2026-11-22' }])
+  assert.deepEqual(stale, [{ userId: 'tim', bank: 'Swedbank', coveredThrough: '2026-11-21', missingFrom: '2026-11-22', otherCount: 0, otherLatest: null }])
 })
 
 test('transactions through yesterday are up to date', () => {
@@ -23,6 +23,15 @@ test('a quiet card uploaded today is up to date though its latest purchase is ol
 test('an upload yesterday covers the day before it only', () => {
   const stale = findStaleBanks([{ user_id: 'tim', bank: 'Amex', latest_date: '2026-11-20', last_upload: upload(22) }], today)
   assert.equal(stale[0]?.coveredThrough, '2026-11-21')
+})
+
+test('Apple Pay purchases since the file are reported but do not cover the card', () => {
+  const stale = findStaleBanks([
+    { user_id: 'tim', bank: 'Amex', latest_date: '2026-11-09', last_upload: upload(10), other_count: 17, other_latest: '2026-11-22' },
+  ], today)
+  assert.equal(stale[0]?.missingFrom, '2026-11-10')
+  assert.equal(stale[0]?.otherCount, 17)
+  assert.equal(stale[0]?.otherLatest, '2026-11-22')
 })
 
 test('a bank with no file in 45 days counts as not in use', () => {

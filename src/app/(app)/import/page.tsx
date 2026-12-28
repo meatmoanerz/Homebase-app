@@ -8,6 +8,7 @@ import { useCategories } from '@/hooks/use-categories'
 import { useCreateExpense, useLatestImportedTransactionDates } from '@/hooks/use-expenses'
 import { useCategoryMappings, findMatchingMapping, incrementMappingHit, useCreateMapping, useUpdateMapping, suggestPatternFromDescription, isLearnablePattern } from '@/hooks/use-category-mappings'
 import { useAssignmentOptions, useDefaultAssignment } from '@/hooks/use-assignment-options'
+import { useLogBankFile } from '@/hooks/use-import-freshness'
 import { matchDuplicates, duplicateSearchRange, type DuplicateKind, type SavedExpense } from '@/lib/import/duplicates'
 import { parseHomebaseCsv, getCsvTemplate, type CsvParseResult } from '@/lib/import/csv-parser'
 import { parseBankCsv, parseBankXlsx, isXlsxBuffer, decodeCsvBuffer, type BankParseResult } from '@/lib/import/bank-parsers'
@@ -62,6 +63,7 @@ export default function ImportPage() {
   const { data: categories = [] } = useCategories()
   const { data: mappings = [] } = useCategoryMappings()
   const createExpense = useCreateExpense()
+  const logBankFile = useLogBankFile()
   const createMapping = useCreateMapping()
   const updateMapping = useUpdateMapping()
   const assignmentOptions = useAssignmentOptions()
@@ -131,6 +133,8 @@ export default function ImportPage() {
     setPreviewRows((current) =>
       current === rows ? rows.map((r, i) => (flags[i] ? { ...r, duplicate: flags[i], skip: true } : r)) : current
     )
+    // Nothing to import, so handleImport never runs: the file is done here
+    if (flags.every(Boolean)) logBankFile.mutate(rows)
     const count = flags.filter(Boolean).length
     toast.info(count === 1 ? '1 rad finns redan och hoppas över' : `${count} rader finns redan och hoppas över`)
   }
@@ -376,7 +380,13 @@ export default function ImportPage() {
       }
     }
     setStep('done')
-    toast.success(`${imported} utgifter importerade`)
+    const failed = rowsToImport.length - imported
+    if (failed > 0) {
+      toast.error(`${failed} av ${rowsToImport.length} köp kunde inte sparas. Läs in samma fil igen, de som redan sparats hoppas över.`)
+    } else {
+      toast.success(`${imported} utgifter importerade`)
+      logBankFile.mutate(previewRows)
+    }
     // Learn from bank rows where the category was picked or changed by hand.
     if (mode === 'bank') {
       await learnRules(
@@ -1015,6 +1025,13 @@ export default function ImportPage() {
               ))}
             </div>
           </div>
+
+          {previewRows.every((r) => r.duplicate) && (
+            <div className="flex items-start gap-2.5 bg-success/10 rounded-2xl px-4 py-3 text-sm">
+              <CheckCircle2 className="w-5 h-5 text-success shrink-0" aria-hidden="true" />
+              <p>Alla köp i filen finns redan i Homebase. Du behöver inte göra något mer.</p>
+            </div>
+          )}
 
           <button
             onClick={handleImport}
