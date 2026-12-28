@@ -1,6 +1,6 @@
 # 02 — CSV-import
 
-Senast uppdaterad: 2026-12-23
+Senast uppdaterad: 2026-12-28
 
 ## Flödet
 
@@ -61,6 +61,18 @@ tas fram med `suggestPatternFromDescription()` ("ICA NARA SOLNA" → "ICA NARA")
 Betalsätt som Swish, Bankgiro, Autogiro och överföringar blir aldrig regler
 (`isLearnablePattern()`), och ett mönster som fått olika kategorier i samma
 import hoppas över. Från Claudes importkö lärs bara rader där kategorin ändrats.
+
+---
+
+### När en fil räknas som inläst (appen)
+
+Filen loggas i `bank_file_uploads` när importen sparats utan fel, eller direkt
+om alla rader redan finns. Misslyckas någon rad loggas den inte, och appen
+säger hur många köp som inte kunde sparas.
+
+Köp från Apple Pay räknas aldrig som fil. De fångar bara köp med telefonen, så
+abonnemang, nätköp och extrakort saknas tills bankens fil lästs in. Därför står
+påminnelsen kvar även om det finns nyare köp på kortet.
 
 ---
 

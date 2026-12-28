@@ -1,6 +1,6 @@
 # 01 — Databas
 
-Senast uppdaterad: 2026-10-29
+Senast uppdaterad: 2026-12-28
 
 ## Projekt
 
@@ -20,7 +20,7 @@ Allt data är per `user_id` (uuid).
 `expenses`, `categories`, `category_mappings`, `import_staging`,
 `recurring_expenses`, `receipts`, `receipt_items`, `budget_item_assignments`,
 `shared_account_defaults`, `push_subscriptions`, `notification_settings`,
-`keepalive`.
+`bank_file_uploads`, `keepalive`.
 
 Veckomat (modul `meals`): `meal_settings`, `store_offers`, `recipes`,
 `recipe_ingredients`, `meal_plans`, `meal_plan_dishes`, `shopping_list_items`.
@@ -117,9 +117,16 @@ Härleds från `cost_assignment`. Det finns inga andel-kolumner per person i
   Gemensamt konto räknar `amount - ccm_amount`. Hjälpare:
   `budgetCardPart` i `src/lib/utils/budget-split.ts`.
 
-`import_freshness()` (SECURITY INVOKER): per person och bank senaste
-transaktionsdatum och senaste uppladdning bland `import_source = 'csv'`.
-Används av påminnelsen på Ny budget.
+## Inlästa bankfiler (`bank_file_uploads`, `import_freshness()`)
+
+- `bank_file_uploads`: en rad per inläst fil och bank (`first_date`,
+  `last_date`, `row_count`). Hushållet läser, var och en loggar sina egna.
+- `import_freshness()` (SECURITY INVOKER): per person och bank hur långt
+  filerna når (`latest_date`), senaste uppladdning, samt antal och senaste datum
+  för köp efter det som kommit in utan fil (`other_count`, `other_latest`).
+  Bygger på `import_source = 'csv'` och `bank_file_uploads`. En loggad fil
+  räknas bara om den når minst lika långt som senaste kända csv-datum.
+  Används av påminnelsen på Ny budget.
 
 ## Hushållsmodell (`shared_account_defaults`)
 

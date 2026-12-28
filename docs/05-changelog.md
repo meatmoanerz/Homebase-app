@@ -7,6 +7,18 @@ Nyast överst. Format: `## ÅÅÅÅ-MM-DD — rubrik` + en till tre rader om vad
 
 ---
 
+## 2026-12-28 — Rätt inkomst i Ny budget, filpåminnelse och "Så räknas det"
+
+- Ny budget: periodens sparade inkomster används alltid. Förinställda belopp
+  gäller bara den som inte sparat månaden, och märks så. Tidigare kunde de låsas
+  fast om de sparade inte hunnit laddas, vid periodbyte och av gamla utkast.
+- Påminnelsen om bankfil: en fil där alla köp redan finns räknas som inläst, och
+  texten skiljer filens datum från köp via Apple Pay. Migration
+  `20261227120000_bank_file_uploads`, se `01-databas.md` och `02-csv-import.md`.
+- Ny sida Gemensam ekonomi › Så räknas det: vad var och en betalar av
+  överföringen till gemensamt konto, kostnad för kostnad och köp för köp på
+  korten (`lib/household/transfer-breakdown.ts`).
+
 ## 2026-12-23 — Person utan konto och fler hjälpmedel för kreditkort
 
 - Lägg till någon i hushållet som inte har konto (onboarding och Mer ›
