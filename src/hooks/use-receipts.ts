@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { writes } from '@/lib/supabase/writes'
 import { createClient } from '@/lib/supabase/client'
 import type { ProductStat, ReceiptLine } from '@/lib/receipts/receipt-analytics'
 
@@ -170,18 +171,11 @@ export function useMergeProducts() {
     mutationFn: async ({ target, source, groupKey }: { target: ProductLines; source: ProductLines; groupKey: string | null }) => {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Not authenticated')
-      const db = supabase as Db
-      const targetId = await ensureProduct(db, user.id, target, groupKey)
-
-      if (source.productId) {
-        const { error } = await db.from('receipt_items').update({ product_id: targetId }).eq('product_id', source.productId)
-        if (error) throw error
-        await db.from('product_aliases').update({ product_id: targetId }).eq('product_id', source.productId)
-        await db.from('products').delete().eq('id', source.productId)
-      } else {
-        await linkLines(db, user.id, targetId, { ...source, name: target.name })
-      }
-      return targetId
+      const { data, error } = await writes(supabase).rpc('merge_receipt_products', {
+        p_target: { ...target }, p_source: { ...source }, p_group: groupKey,
+      })
+      if (error) throw error
+      return data
     },
     onSuccess: () => {
       invalidateReceipts(queryClient)

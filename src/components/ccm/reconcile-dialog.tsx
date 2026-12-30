@@ -108,6 +108,7 @@ function ReconcileBody({
       const assignment = match?.cost_assignment ?? defaultAssignment
       return {
         batch_id: batchId,
+        credit_card_id: card.id,
         user_id: user.id,
         bank,
         date: row.date,

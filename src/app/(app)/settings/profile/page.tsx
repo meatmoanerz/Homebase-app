@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useUser } from '@/hooks/use-user'
 import { useIncomes, useCreateIncome, useUpdateIncome, useDeleteIncome } from '@/hooks/use-incomes'
@@ -27,9 +27,12 @@ export default function ProfileSettingsPage() {
   const { data: user, isLoading: userLoading } = useUser()
   const { data: incomes = [], isLoading: incomesLoading } = useIncomes()
   
-  const [firstName, setFirstName] = useState('')
-  const [lastName, setLastName] = useState('')
-  const [salaryDay, setSalaryDay] = useState('')
+  const [editedFirst, setFirstName] = useState<string>()
+  const [editedLast, setLastName] = useState<string>()
+  const [editedDay, setSalaryDay] = useState<string>()
+  const firstName = editedFirst ?? user?.first_name ?? ''
+  const lastName = editedLast ?? user?.last_name ?? ''
+  const salaryDay = editedDay ?? user?.salary_day.toString() ?? ''
   const [saving, setSaving] = useState(false)
   
   const [incomeDialog, setIncomeDialog] = useState<{ open: boolean; income?: Income }>({ open: false })
@@ -39,15 +42,6 @@ export default function ProfileSettingsPage() {
   const createIncome = useCreateIncome()
   const updateIncome = useUpdateIncome()
   const deleteIncome = useDeleteIncome()
-
-  // Initialize form values when user loads
-  useEffect(() => {
-    if (user) {
-      setFirstName(user.first_name)
-      setLastName(user.last_name)
-      setSalaryDay(user.salary_day.toString())
-    }
-  }, [user])
 
   if (userLoading || incomesLoading) {
     return <LoadingPage />

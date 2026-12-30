@@ -53,14 +53,21 @@ export interface RowPair {
 /** The pairing behind matchDuplicates, for those who need to know which expense matched. */
 export function pairRows(rows: DuplicateRow[], saved: SavedExpense[]): (RowPair | null)[] {
   const left = saved.map((s, index) => ({ ...s, index, text: normalize(s.description), used: false }))
+  const byAmount = new Map<number, typeof left>()
+  for (const candidate of left) {
+    const key = cents(candidate.amount)
+    const group = byAmount.get(key)
+    if (group) group.push(candidate)
+    else byAmount.set(key, [candidate])
+  }
   const result: (RowPair | null)[] = rows.map(() => null)
 
   rows.forEach((row, i) => {
-    const hit = left.find(
+    const hit = byAmount.get(cents(row.amount))?.find(
       (s) =>
         !s.used &&
         s.date === row.date &&
-        Math.abs(cents(s.amount)) === Math.abs(cents(row.amount)) &&
+        (!row.bank || !s.bank || row.bank === s.bank) &&
         s.text === normalize(row.description)
     )
     if (!hit) return
@@ -70,12 +77,11 @@ export function pairRows(rows: DuplicateRow[], saved: SavedExpense[]): (RowPair 
 
   rows.forEach((row, i) => {
     if (result[i] || !row.onCreditCard || !row.bank) return
-    const hit = left
-      .filter(
+    const hit = byAmount.get(cents(row.amount))
+      ?.filter(
         (s) =>
           !s.used &&
           s.bank === row.bank &&
-          cents(s.amount) === cents(row.amount) &&
           daysApart(s.date, row.date) <= CARD_DATE_TOLERANCE_DAYS
       )
       .sort((a, b) => daysApart(a.date, row.date) - daysApart(b.date, row.date))[0]

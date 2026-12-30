@@ -137,7 +137,7 @@ export function RecurringExpenseForm({ onSuccess }: RecurringExpenseFormProps) {
 
   async function onSubmit(data: RecurringExpenseFormData) {
     try {
-      await createRecurringExpense.mutateAsync(data as any)
+      await createRecurringExpense.mutateAsync(data)
       toast.success('Återkommande utgift sparad! 🔄')
       setAmountDisplay('')
       setCategorySearch('')

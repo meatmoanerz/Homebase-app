@@ -31,7 +31,7 @@ export default function LoginPage() {
     if (error) {
       toast.error(error.message === 'Invalid login credentials' 
         ? 'Fel e-post eller lösenord' 
-        : error.message
+        : error.message === 'Failed to fetch' ? 'Ingen kontakt med servern. Försök igen.' : error.message
       )
       setLoading(false)
       return

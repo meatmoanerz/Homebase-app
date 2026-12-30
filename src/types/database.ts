@@ -864,6 +864,30 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      complete_manual_review: {
+        Args: { p_batch: string; p_edits: Json }
+        Returns: number
+      }
+      create_shopping_list: {
+        Args: { p_name: string; p_items: Json }
+        Returns: string
+      }
+      merge_receipt_products: {
+        Args: { p_target: Json; p_source: Json; p_group: string | null }
+        Returns: string
+      }
+      save_budget: {
+        Args: { p_id: string | null; p_expected: string | null; p_header: Json; p_items: Json }
+        Returns: string
+      }
+      register_recurring: {
+        Args: { p_day: string; p_due_only: boolean }
+        Returns: {
+          processed: number
+          skipped: number
+          details: { description: string; amount: number; user_id: string }[]
+        }
+      }
       import_freshness: {
         Args: Record<string, never>
         Returns: {

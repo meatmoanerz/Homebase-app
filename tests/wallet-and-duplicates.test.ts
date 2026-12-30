@@ -54,3 +54,11 @@ test('an exact match wins the saved purchase over a similar one', () => {
 test('the search range covers purchases booked a few days apart', () => {
   assert.deepEqual(duplicateSearchRange('2026-12-01', '2026-12-31'), { from: '2026-11-28', to: '2027-01-03' })
 })
+
+test('same merchant and date cannot turn a refund into a purchase or cross known banks', () => {
+  const purchase = row('2026-03-01', 100, 'ICA')
+  const refund = { ...purchase, amount: -100 }
+  assert.deepEqual(matchDuplicates([refund], [purchase]), [null])
+  assert.deepEqual(matchDuplicates([purchase], [refund]), [null])
+  assert.deepEqual(matchDuplicates([{ ...purchase, bank: 'Norwegian' }], [purchase]), [null])
+})

@@ -12,11 +12,12 @@ const PAGE_SIZE = 1000
  * instant. Paginated because PostgREST caps a response at 1000 rows.
  * Lives under ['expenses'] so every expense mutation refreshes it.
  */
-export function useAllExpenses() {
+export function useAllExpenses(enabled = true) {
   const supabase = createClient()
 
   return useQuery({
     queryKey: ['expenses', 'analytics', 'all'],
+    enabled,
     queryFn: async () => {
       const all: ExpenseWithCategory[] = []
       for (let from = 0; ; from += PAGE_SIZE) {

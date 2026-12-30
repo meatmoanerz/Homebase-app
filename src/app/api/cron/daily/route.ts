@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
   const vapidPrivate = process.env.VAPID_PRIVATE_KEY
 
-  if (process.env.CRON_SECRET && !isCronAuthorized(request)) {
+  if (!isCronAuthorized(request)) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 })
   }
 

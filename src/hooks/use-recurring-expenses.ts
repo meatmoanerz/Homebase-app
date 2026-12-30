@@ -1,6 +1,7 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { writes } from '@/lib/supabase/writes'
 import { createClient } from '@/lib/supabase/client'
 import { assignmentToSave } from '@/hooks/use-user'
 import type { RecurringExpense, Category } from '@/types'
@@ -64,13 +65,13 @@ export function useCreateRecurringExpense() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) throw new Error('Not authenticated')
 
-      const { data, error } = await supabase
+      const { data, error } = await writes(supabase)
         .from('recurring_expenses')
         .insert({
           ...expense,
           cost_assignment: assignmentToSave(queryClient, expense.cost_assignment),
           user_id: user.id,
-        } as any)
+        })
         .select(`
           *,
           category:categories(*)

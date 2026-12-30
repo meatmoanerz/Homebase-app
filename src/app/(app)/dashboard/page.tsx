@@ -83,17 +83,18 @@ export default function DashboardPage() {
   const person = hasPartner ? perspective : 'all'
 
   // Selected period for the overview — defaults to current, steppable with arrows
-  const [selectedPeriod, setSelectedPeriod] = useState(currentPeriod.period)
+  const [chosenPeriod, setSelectedPeriod] = useState<string>()
+  const selectedPeriod = chosenPeriod ?? currentPeriod.period
   const isCurrentPeriod = selectedPeriod === currentPeriod.period
   const periodDates = getPeriodDates(selectedPeriod, salaryDay)
   const periodRange = `${periodDates.startDate.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })} – ${periodDates.endDate.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })}`
 
-  const { data: expenses = [], isLoading: expensesLoading } = useExpensesByPeriod(selectedPeriod, salaryDay)
+  const { data: expenses = [], isLoading: expensesLoading, isError: expensesFailed } = useExpensesByPeriod(selectedPeriod, salaryDay)
   const { data: householdIncome } = useHouseholdIncome()
   const { data: monthlyIncomeTotal } = useMonthlyIncomeTotal(selectedPeriod)
   const { data: budget } = useBudgetByPeriod(selectedPeriod)
   // Full history only feeds the running period's forecast.
-  const { data: allExpenses = [] } = useAllExpenses()
+  const { data: allExpenses = [] } = useAllExpenses(isCurrentPeriod && !!user)
   const { data: loans = [] } = useAllLoans()
   const { data: recurring = [] } = useActiveRecurringExpenses()
   const { data: creditCards = [] } = useCreditCards()
@@ -189,6 +190,7 @@ export default function DashboardPage() {
     return [...byCategory.values()]
   }, [scoped, budgetItems, forecast, person, user?.id, partner?.id, splitRule])
 
+  if (expensesFailed) return <p role="alert">Utgifterna kunde inte läsas. Försök igen.</p>
   if (userLoading || expensesLoading) {
     return <DashboardPageSkeleton />
   }
@@ -252,8 +254,8 @@ export default function DashboardPage() {
       <PeriodStrip
         label={formatPeriodDisplay(selectedPeriod)}
         range={periodRange}
-        onPrevious={() => setSelectedPeriod((p) => shiftPeriod(p, -1))}
-        onNext={() => setSelectedPeriod((p) => shiftPeriod(p, 1))}
+        onPrevious={() => setSelectedPeriod((p) => shiftPeriod(p ?? currentPeriod.period, -1))}
+        onNext={() => setSelectedPeriod((p) => shiftPeriod(p ?? currentPeriod.period, 1))}
         className="pt-1"
       />
       </div>

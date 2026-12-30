@@ -541,7 +541,7 @@ export default function CCMDashboardPage() {
   const router = useRouter()
   const { data: user, isLoading: userLoading } = useUser()
   const { data: partner } = usePartner()
-  const { data: allCcmExpenses = [], isLoading: expensesLoading } = useCCMExpenses()
+  const { data: allCcmExpenses = [], isLoading: expensesLoading, isError: cardReadFailed } = useCCMExpenses()
   const { data: cards = [], isLoading: cardsLoading } = useCreditCards()
   const { data: invoices = [] } = useCCMInvoices()
   const deleteExpense = useDeleteExpense()
@@ -659,6 +659,7 @@ export default function CCMDashboardPage() {
     }
   }
 
+  if (cardReadFailed) return <p role="alert">Kunde inte läsa kortköpen. Försök igen.</p>
   if (userLoading || expensesLoading || cardsLoading) {
     return <LoadingPage />
   }

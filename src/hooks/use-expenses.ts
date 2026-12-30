@@ -8,6 +8,7 @@ import { belongsInExpenseQuery, insertExpenseByDate } from '@/lib/utils/expense-
 import type { Expense, ExpenseWithCategory, Category, Profile } from '@/types'
 import type { InsertTables, UpdateTables } from '@/types/database'
 import { getBudgetPeriod, getPeriodDates } from '@/lib/utils/budget-period'
+import { readPages } from '@/lib/utils/read-pages'
 import { format } from 'date-fns'
 import { toast } from 'sonner'
 import { handleMutationError, generateTempId } from '@/lib/utils/error-handler'
@@ -150,22 +151,19 @@ export function useExpensesByPeriod(periodOrSalaryDay: string | number, salaryDa
     dates = { startDate: period.startDate, endDate: period.endDate }
   }
 
+  const from = format(dates.startDate, 'yyyy-MM-dd')
+  const to = format(dates.endDate, 'yyyy-MM-dd')
   return useQuery({
-    queryKey: ['expenses', 'period', periodStr],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('expenses')
-        .select(`
-          *,
-          category:categories(*)
-        `)
-        .gte('date', format(dates.startDate, 'yyyy-MM-dd'))
-        .lte('date', format(dates.endDate, 'yyyy-MM-dd'))
-        .order('date', { ascending: false })
-
+    queryKey: ['expenses', 'period', periodStr, from, to],
+    queryFn: () => readPages(async (start, end) => {
+      const { data, error } = await supabase.from('expenses')
+        .select('*, category:categories(*)')
+        .gte('date', from).lte('date', to)
+        .order('date', { ascending: false }).order('id')
+        .range(start, end)
       if (error) throw error
       return data as ExpenseWithCategory[]
-    },
+    }),
     enabled: !!periodStr,
   })
 }
@@ -345,6 +343,7 @@ export function useDeleteExpense() {
         .from('expenses')
         .delete()
         .eq('id', id)
+        .select('id').single()
 
       if (error) throw error
     },
@@ -392,24 +391,19 @@ export function useDeleteExpense() {
  * Get CCM (Credit Card) expenses grouped by invoice period
  * Invoice period is based on the user's ccm_invoice_break_date setting
  */
-export function useCCMExpenses(invoiceBreakDate: number = 1) {
+export function useCCMExpenses() {
   const supabase = createClient()
-
   return useQuery({
-    queryKey: ['expenses', 'ccm', invoiceBreakDate],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('expenses')
-        .select(`
-          *,
-          category:categories(*)
-        `)
+    queryKey: ['expenses', 'ccm'],
+    queryFn: () => readPages(async (start, end) => {
+      const { data, error } = await supabase.from('expenses')
+        .select('*, category:categories(*)')
         .eq('is_ccm', true)
-        .order('date', { ascending: false })
-
+        .order('date', { ascending: false }).order('id')
+        .range(start, end)
       if (error) throw error
       return data as ExpenseWithCategory[]
-    },
+    }),
   })
 }
 

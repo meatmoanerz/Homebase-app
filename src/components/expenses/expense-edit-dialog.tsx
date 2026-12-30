@@ -189,7 +189,7 @@ export function ExpenseEditDialog({ expense, open, onOpenChange }: ExpenseEditDi
   }
 
   async function handleDelete() {
-    if (!expense) return
+    if (!expense || expense.user_id !== user?.id) return
 
     try {
       await deleteExpense.mutateAsync(expense.id)
@@ -583,7 +583,7 @@ export function ExpenseEditDialog({ expense, open, onOpenChange }: ExpenseEditDi
             )}
 
             <DialogFooter className="flex gap-2 pt-4">
-              <Button
+              {user && expense?.user_id === user.id && <Button
                 type="button"
                 variant="destructive"
                 onClick={() => setDeleteDialogOpen(true)}
@@ -591,7 +591,7 @@ export function ExpenseEditDialog({ expense, open, onOpenChange }: ExpenseEditDi
               >
                 <Trash2 className="w-4 h-4 mr-2" />
                 Ta bort
-              </Button>
+              </Button>}
               <Button
                 type="submit"
                 className="flex-1"

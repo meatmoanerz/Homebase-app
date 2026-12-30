@@ -40,8 +40,9 @@ function TransferBreakdown() {
   const [person, setPerson] = useState<Person>('user')
 
   const period = searchParams.get('period') || getCurrentBudgetPeriod(user?.salary_day || 25).period
-  const { settings, incomeSplit, budget, summary, cardRow, costRows, invoiceParts, isLoading } = useTransferBreakdown(period, person)
+  const { settings, incomeSplit, budget, summary, cardRow, costRows, invoiceParts, cardReadFailed, isLoading } = useTransferBreakdown(period, person)
 
+  if (cardReadFailed) return <p role="alert">Kortunderlaget kunde inte läsas. Försök igen.</p>
   if (userLoading || partnerLoading || isLoading || !user) return <SettingsPageSkeleton />
 
   const userName = user.first_name || 'Du'

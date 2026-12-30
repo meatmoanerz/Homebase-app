@@ -271,9 +271,9 @@ export function useTransferBreakdown(period: string, person: Person) {
   const { data: partner } = usePartner()
   const settlement = useHouseholdSettlement(period)
   const { data: categories = [] } = useCategories()
-  const { data: expenses = [], isPending: expensesPending } = useCCMExpenses()
-  const { data: invoices = [], isPending: invoicesPending } = useCCMInvoices()
-  const { data: cards = [], isPending: cardsPending } = useCreditCards()
+  const { data: expenses = [], isPending: expensesPending, isError: expensesError } = useCCMExpenses()
+  const { data: invoices = [], isPending: invoicesPending, isError: invoicesError } = useCCMInvoices()
+  const { data: cards = [], isPending: cardsPending, isError: cardsError } = useCreditCards()
   const { summary } = settlement
 
   const rows = useMemo(() => personRows(summary, person), [summary, person])
@@ -303,6 +303,7 @@ export function useTransferBreakdown(period: string, person: Person) {
     cardRow,
     costRows,
     invoiceParts,
+    cardReadFailed: expensesError || invoicesError || cardsError,
     isLoading: settlement.isLoading || settlement.budgetLoading || expensesPending || invoicesPending || cardsPending,
   }
 }

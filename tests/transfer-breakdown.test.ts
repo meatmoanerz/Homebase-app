@@ -57,3 +57,8 @@ test('what comes back by Swish is told apart from the own part', () => {
   assert.equal(outlay?.items[0].swish, 300)
   assert.equal(shares('partner').breakdown.groups.find((g) => g.kind === 'outlay')?.items[0].swish, 0)
 })
+
+test('the 2,600 invoice allocates the Swish reimbursement once to its recipient', () => {
+  assert.equal(shares('user').breakdown.share, 1750)
+  assert.equal(shares('partner').breakdown.share, 850)
+})

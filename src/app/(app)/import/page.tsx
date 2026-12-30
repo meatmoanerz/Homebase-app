@@ -20,6 +20,9 @@ import { UtlaggSplitDialog, type UtlaggSplit } from '@/components/ccm/utlagg-dia
 import { deriveCostAssignment } from '@/hooks/use-utlagg'
 import { CategoryCombobox } from '@/components/import/category-combobox'
 import { Button } from '@/components/ui/button'
+import { writes } from '@/lib/supabase/writes'
+import { readPages } from '@/lib/utils/read-pages'
+import { useQueryClient } from '@tanstack/react-query'
 import { createClient } from '@/lib/supabase/client'
 import { motion } from 'framer-motion'
 import { Upload, FileText, CheckCircle2, AlertTriangle, Download, X, ArrowLeft, Sparkles, Pin, PinOff, Trash2, Clock, ChevronRight, Loader2, HandCoins } from 'lucide-react'
@@ -57,6 +60,7 @@ interface PreviewRow {
 
 export default function ImportPage() {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const { data: user } = useUser()
   const { data: latestImportedDates, isPending: latestDatesPending, isError: latestDatesError } = useLatestImportedTransactionDates(user?.id)
   const { data: partner } = usePartner()
@@ -90,7 +94,7 @@ export default function ImportPage() {
 
   // AI-import state
   const [activeBatchId, setActiveBatchId] = useState<string | null>(null)
-  const { data: stagingRows = [], isLoading: stagingLoading } = useStagingRows(activeBatchId)
+  const { data: stagingRows = [], isLoading: stagingLoading, isError: stagingError, refetch: retryStaging } = useStagingRows(activeBatchId)
   const [stagingEdits, setStagingEdits] = useState<Record<number, Partial<StagingRow>>>({})
   const [importingStaging, setImportingStaging] = useState(false)
   // Multi-select (bulk categorize) state
@@ -107,19 +111,28 @@ export default function ImportPage() {
   // Rows already saved (an overlapping bank file, or the same file twice) are
   // marked and skipped, so nothing is counted twice (see matchDuplicates).
   const dupCheck = useRef(0)
+  const [checkState, setCheckState] = useState<'pending' | 'failed' | 'ready'>('ready')
   async function markDuplicates(rows: PreviewRow[]) {
-    if (!user || rows.length === 0) return
     const token = ++dupCheck.current
     const dates = rows.map((r) => r.date).filter(Boolean).sort()
-    if (dates.length === 0) return
+    if (!user || !dates.length) {
+      setCheckState('failed')
+      return
+    }
+    setCheckState('pending')
     const range = duplicateSearchRange(dates[0], dates[dates.length - 1])
-    const { data, error } = await createClient()
-      .from('expenses')
-      .select('date, amount, description, bank, group_purchase_total')
-      .eq('user_id', user.id)
-      .gte('date', range.from)
-      .lte('date', range.to)
-    if (error || !data || token !== dupCheck.current) return
+    const data = await readPages(async (start, end) => {
+      const result = await createClient().from('expenses')
+        .select('date, amount, description, bank, group_purchase_total')
+        .eq('user_id', user.id)
+        .gte('date', range.from).lte('date', range.to)
+        .order('id').range(start, end)
+      if (result.error) throw result.error
+      return result.data
+    }).catch(() => null)
+    if (token !== dupCheck.current) return
+    setCheckState(data ? 'ready' : 'failed')
+    if (!data) return
     const saved: SavedExpense[] = (
       data as { date: string; amount: number; description: string | null; bank: string | null; group_purchase_total: number | null }[]
     ).map((e) => ({
@@ -131,7 +144,7 @@ export default function ImportPage() {
     const flags = matchDuplicates(rows, saved)
     if (!flags.some(Boolean)) return
     setPreviewRows((current) =>
-      current === rows ? rows.map((r, i) => (flags[i] ? { ...r, duplicate: flags[i], skip: true } : r)) : current
+      current.map((r, i) => (flags[i] ? { ...r, duplicate: flags[i], skip: true } : r))
     )
     // Nothing to import, so handleImport never runs: the file is done here
     if (flags.every(Boolean)) logBankFile.mutate(rows)
@@ -332,6 +345,7 @@ export default function ImportPage() {
   }
 
   async function handleImport() {
+    if (checkState !== 'ready') return
     if (!user) return
     const rowsToImport = previewRows.filter((r) => !r.skip && r.date && r.description && r.amount !== 0)
     const missingCategory = rowsToImport.filter((r) => !r.selectedCategoryId).length
@@ -440,16 +454,6 @@ export default function ImportPage() {
     setBulkCategoryId(null)
   }
 
-  async function flushEdits() {
-    const supabase = createClient()
-    const entries = Object.entries(stagingEdits)
-    for (const [idStr, updates] of entries) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (supabase.from('import_staging') as any).update(updates).eq('id', Number(idStr))
-    }
-    setStagingEdits({})
-  }
-
   async function handleAiImport() {
     if (!activeBatchId) return
 
@@ -509,76 +513,28 @@ export default function ImportPage() {
       }
       return
     }
-    await flushEdits()
-
-    const rowsToImport = stagingRows
-      .map((r) => getMergedRow(r))
-      .filter((r) => r.selected && r.status === 'pending' && r.amount !== 0)
-
-    const supabase = createClient()
-    let imported = 0
-
-    for (const row of rowsToImport) {
-      try {
-        const isUtlagg = row.is_group_purchase
-        const uShare = row.group_purchase_user_share || 0
-        const pShare = row.group_purchase_partner_share || 0
-        const budgetAmount = isUtlagg ? Math.round((uShare + pShare) * 100) / 100 : row.amount
-        await createExpense.mutateAsync({
-          date: row.date,
-          description: row.description,
-          amount: budgetAmount,
-          category_id: row.category_id,
-          cost_assignment: isUtlagg ? deriveCostAssignment(uShare, pShare) : row.cost_assignment,
-          is_ccm: row.is_ccm,
-          is_refund: budgetAmount < 0,
-          bank: row.bank,
-          import_source: 'csv',
-          ...(isUtlagg && {
-            is_group_purchase: true,
-            group_purchase_total: row.amount,
-            group_purchase_user_share: uShare,
-            group_purchase_partner_share: pShare,
-            group_purchase_swish_amount: Math.round((row.amount - budgetAmount) * 100) / 100,
-            group_purchase_swish_recipient: row.group_purchase_swish_recipient || 'user',
-          }),
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        } as any)
-        imported++
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        await (supabase.from('import_staging') as any)
-          .update({ status: 'imported' })
-          .eq('id', row.id)
-        if (row.amex_sync_transaction_id) {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          await (supabase.from('amex_sync_transactions') as any)
-            .update({ status: 'imported', staging_batch_id: null })
-            .eq('id', row.amex_sync_transaction_id)
-        }
-      } catch (err) {
-        console.error('AI import error:', err)
+    try {
+      const { data: imported, error } = await writes(createClient()).rpc('complete_manual_review', {
+        p_batch: activeBatchId,
+        p_edits: stagingRows.map(row => ({ ...getMergedRow(row) })),
+      })
+      if (error) throw error
+      for (const key of ['import-staging', 'expenses', 'dashboard', 'ccm-invoices', 'savings-goals', 'savings-goal-contributions']) {
+        queryClient.invalidateQueries({ queryKey: [key] })
       }
+      setStagingEdits({})
+      setActiveBatchId(null)
+      setStep('done')
+      setImportedCount(imported)
+      toast.success(`${imported} utgifter importerade`)
+    } catch (error) {
+      console.error('Manual review error:', error)
+      toast.error('Kunde inte bekräfta importen. Kontrollera omgången innan du försöker igen.')
+      return
+    } finally {
+      setImportingStaging(false)
     }
-
-    const ignoredRawIds = stagingRows
-      .map((row) => getMergedRow(row))
-      .filter((row) => !row.selected && row.amex_sync_transaction_id)
-      .map((row) => row.amex_sync_transaction_id as string)
-    if (ignoredRawIds.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await (supabase.from('amex_sync_transactions') as any)
-        .update({ status: 'ignored', staging_batch_id: null })
-        .in('id', ignoredRawIds)
-    }
-
-    // Delete the whole batch now that we're done
-    await deleteBatch.mutateAsync(activeBatchId)
-    setImportingStaging(false)
-    setActiveBatchId(null)
-    setStep('done')
-    setImportedCount(imported)
-    toast.success(`${imported} utgifter importerade`)
-    if (imported > 0) await learnRules(stagingPicks)
+    await learnRules(stagingPicks)
   }
 
   // Computed stats (regular import)
@@ -751,7 +707,10 @@ export default function ImportPage() {
             </div>
           )}
 
-          {!stagingLoading && stagingRows.length > 0 && (
+          {stagingError && <p role="alert">Kunde inte läsa omgången.{' '}
+            <button onClick={() => void retryStaging()}>Försök igen</button>
+          </p>}
+          {!stagingError && !stagingLoading && stagingRows.length > 0 && (
             <>
               {/* Stats */}
               <div className="grid grid-cols-3 gap-2.5">
@@ -1033,9 +992,13 @@ export default function ImportPage() {
             </div>
           )}
 
+          {checkState === 'pending' && <p role="status">Kontrollerar dubbletter…</p>}
+          {checkState === 'failed' && <p role="alert">Dubbletter kunde inte kontrolleras.{' '}
+            <button onClick={() => void markDuplicates(previewRows)}>Försök igen</button>
+          </p>}
           <button
             onClick={handleImport}
-            disabled={importableRows === 0}
+            disabled={checkState !== 'ready' || importableRows === 0}
             className="w-full py-3 rounded-full bg-hb-nav text-hb-nav-foreground font-medium text-sm hover:opacity-90 transition-opacity disabled:opacity-40"
           >
             Importera {importableRows} {importableRows === 1 ? 'utgift' : 'utgifter'}

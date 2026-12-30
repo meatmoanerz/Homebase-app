@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { writes } from '@/lib/supabase/writes'
 import { createClient } from '@/lib/supabase/client'
 import { useUser } from '@/hooks/use-user'
 import { nameKey, sectionForProductGroup, type SectionHints } from '@/lib/shopping/sections'
@@ -338,14 +339,12 @@ export function useSaveDraftToList() {
       let column: 'meal_plan_id' | 'shopping_list_id'
       let targetId: string
       if (target.kind === 'new') {
-        const { data, error } = await db()
-          .from('shopping_lists')
-          .insert({ user_id: user.id, name: target.name.trim() })
-          .select('id')
-          .single()
+        const { data, error } = await writes(createClient()).rpc('create_shopping_list', {
+          p_name: target.name.trim(), p_items: items.map(item => ({ ...item })),
+        })
         if (error) throw error
         column = 'shopping_list_id'
-        targetId = data.id as string
+        targetId = data
       } else {
         column = target.kind === 'meal_plan' ? 'meal_plan_id' : 'shopping_list_id'
         targetId = target.id
@@ -364,7 +363,7 @@ export function useSaveDraftToList() {
         nextSort = data ? Number(data.sort) + 1 : 0
       }
 
-      if (items.length > 0) {
+      if (target.kind !== 'new' && items.length > 0) {
         const { error } = await db()
           .from('shopping_list_items')
           .insert(

@@ -61,11 +61,12 @@ export function useHouseholdMonthlyIncomes(period?: string) {
         console.error('Error fetching household monthly incomes:', error)
         // Fallback to just user's incomes
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { data: userIncomes } = await (supabase.from('monthly_incomes') as any)
+        const { data: userIncomes, error: fallbackError } = await (supabase.from('monthly_incomes') as any)
           .select('*')
           .eq('period', currentPeriod)
           .order('created_at', { ascending: true })
 
+        if (fallbackError) throw fallbackError
         return ((userIncomes || []) as MonthlyIncome[]).map(income => ({
           id: income.id,
           user_id: income.user_id,

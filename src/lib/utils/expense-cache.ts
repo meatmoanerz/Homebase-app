@@ -44,8 +44,11 @@ export function belongsInExpenseQuery(
     case 'recent':
     case 'analytics':
       return true
-    case 'period':
+    case 'period': {
+      const [, , , from, to] = queryKey
+      if (typeof from === 'string' && typeof to === 'string') return expense.date >= from && expense.date <= to
       return typeof arg === 'string' && inPeriod(arg)
+    }
     case 'ccm':
     case 'card-alerts':
       return expense.is_ccm

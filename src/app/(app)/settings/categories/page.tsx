@@ -338,7 +338,7 @@ export default function CategoriesSettingsPage() {
             <DialogTitle>Ta bort kategori?</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            Är du säker på att du vill ta bort "{deleteCategory?.name}"? 
+            Är du säker på att du vill ta bort ”{deleteCategory?.name}”?
             Utgifter kopplade till denna kategori påverkas inte.
           </p>
           <DialogFooter>

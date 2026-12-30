@@ -20,7 +20,7 @@ import {
 import { useCategoriesByType } from '@/hooks/use-categories'
 import { useHouseholdIncomeDetails } from '@/hooks/use-incomes'
 import { useHouseholdMonthlyIncomes } from '@/hooks/use-monthly-incomes'
-import { useCreateBudget, useUpdateBudget, useDeleteBudget, usePreviousBudget, useBudgetByPeriod } from '@/hooks/use-budgets'
+import { useDeleteBudget, usePreviousBudget, useBudgetByPeriod } from '@/hooks/use-budgets'
 import { useUser, usePartner } from '@/hooks/use-user'
 import { useLoans, getLoanTotalsForPeriod } from '@/hooks/use-loans'
 import { useCCMInvoices } from '@/hooks/use-ccm-invoices'
@@ -65,6 +65,7 @@ import {
 import Link from 'next/link'
 import { cn } from '@/lib/utils/cn'
 import type { BudgetWithItems, Category, BudgetItem, BudgetItemWithCategory } from '@/types'
+import { writes } from '@/lib/supabase/writes'
 import { createClient } from '@/lib/supabase/client'
 import { Amount } from '@/components/shared/amount'
 
@@ -114,14 +115,13 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   const supabase = createClient()
   const queryClient = useQueryClient()
   const { data: user } = useUser()
-  const { data: partner } = usePartner()
-  const { data: householdData, isLoading: incomesLoading } = useHouseholdIncomeDetails()
-  const { fixed, variable, savings, isLoading: categoriesLoading } = useCategoriesByType()
-  const { data: loans, isLoading: loansLoading } = useLoans()
+  const { data: partner, isPending: partnerPending, isError: partnerError } = usePartner()
+  const { data: householdData, isLoading: incomesLoading, isError: incomesFailed } = useHouseholdIncomeDetails()
+  const { fixed, variable, savings, isLoading: categoriesLoading, isError: categoriesFailed } = useCategoriesByType()
+  const { data: loans, isLoading: loansLoading, isError: loansFailed } = useLoans()
 
-  // Get monthly incomes for the selected period (preferred over static incomes)
-  const createBudget = useCreateBudget()
-  const updateBudget = useUpdateBudget()
+  // Pin the revision that the editor opened, even if a background refetch completes.
+  const initialVersion = useRef(existingBudget?.updated_at ?? null)
   const deleteBudget = useDeleteBudget()
 
   const salaryDay = user?.salary_day || 25
@@ -152,7 +152,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   // Incomes follow what is saved for the period; only amounts typed here are
   // kept on top. isPending, not isLoading: the query waits for the user, and a
   // waiting query must not read as "nothing saved" (that showed the preset pay).
-  const { data: monthlyIncomes, isPending: monthlyIncomesPending } = useHouseholdMonthlyIncomes(period)
+  const { data: monthlyIncomes, isPending: monthlyIncomesPending, isError: monthlyFailed } = useHouseholdMonthlyIncomes(period)
   const incomesPending = monthlyIncomesPending || !householdData
   const sourceIncomes = useMemo(
     () => incomesPending
@@ -163,12 +163,12 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   const incomes = useMemo(() => applyIncomeEdits(sourceIncomes, incomeEdits), [sourceIncomes, incomeEdits])
 
   // Kreditkort: fakturor (alla kort) som betalas i perioden, med split per person
-  const { data: ccmInvoices = [], isLoading: ccmInvoicesLoading } = useCCMInvoices()
-  const { data: ccmExpenses = [], isLoading: ccmExpensesLoading } = useCCMExpenses()
-  const { data: creditCards = [], isLoading: creditCardsLoading } = useCreditCards()
+  const { data: ccmInvoices = [], isLoading: ccmInvoicesLoading, isError: invoicesFailed } = useCCMInvoices()
+  const { data: ccmExpenses = [], isLoading: ccmExpensesLoading, isError: cardReadFailed } = useCCMExpenses()
+  const { data: creditCards = [], isLoading: creditCardsLoading, isError: cardsFailed } = useCreditCards()
   
   // Check if selected period already has a saved budget (only relevant in /new)
-  const { data: existingPeriodBudget, isLoading: checkingExistingBudget } = useBudgetByPeriod(
+  const { data: existingPeriodBudget, isLoading: checkingExistingBudget, isError: periodFailed } = useBudgetByPeriod(
     !existingBudget ? period : '' // Only check if we're creating new, not editing
   )
   const periodAlreadyHasBudget = !existingBudget && !!existingPeriodBudget
@@ -468,7 +468,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
 
   // Initialize budget items from existing budget, draft, or category defaults
   useEffect(() => {
-    if (initialized || categoriesLoading || !householdData) return
+    if (initialized || !user?.id || partnerPending || partnerError || categoriesLoading || !householdData) return
     
     const allCategories = [...fixed, ...variable, ...savings]
     if (allCategories.length === 0) return
@@ -580,7 +580,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
       setInitialized(true)
       setDraftLoaded(true)
     }
-  }, [existingBudget, fixed, variable, savings, categoriesLoading, initialized, period, householdData, loanTotals, buildCreditCardItem])
+  }, [existingBudget, user?.id, partner?.id, partnerPending, partnerError, fixed, variable, savings, categoriesLoading, initialized, period, householdData, loanTotals, buildCreditCardItem])
 
   // Calculations
   const userIncome = useMemo(() => 
@@ -942,7 +942,13 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
   }
 
   async function handleSubmit() {
-    if (!user) return
+    if (!user || saving) return
+    // Do not discard historical categories that the current form cannot display.
+    const visibleIds = new Set([...fixed, ...variable, ...savings].map(category => category.id))
+    if (existingBudget?.budget_items?.some(item => !item.category_id || !visibleIds.has(item.category_id))) {
+      toast.error('Budgeten har äldre rader som inte kan visas. Inga ändringar har sparats.')
+      return
+    }
     setSaving(true)
 
     try {
@@ -957,20 +963,8 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
         savings_ratio: savingsRate,
       }
 
-      let budgetId: string
+      const items: (Omit<BudgetItem, 'id' | 'created_at' | 'budget_id'> & { user_amount?: number })[] = []
 
-      if (existingBudget) {
-        await updateBudget.mutateAsync({ id: existingBudget.id, ...budgetData })
-        budgetId = existingBudget.id
-        const { error: deleteError } = await supabase.from('budget_items').delete().eq('budget_id', budgetId)
-        if (deleteError) throw deleteError
-      } else {
-        const result = await createBudget.mutateAsync(budgetData)
-        budgetId = result.id
-      }
-
-      const items: Omit<BudgetItem, 'id' | 'created_at'>[] = []
-      
       const addItems = (categories: Category[], type: 'fixedExpense' | 'variableExpense' | 'savings') => {
         categories.forEach(cat => {
           const item = budgetItems[cat.id]
@@ -979,7 +973,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
             const card = type === 'savings' ? 0 : cardPartOf(item)
             const allCard = type !== 'savings' && (item.is_ccm || card >= item.total)
             items.push({
-              budget_id: budgetId,
+              user_amount: item.hasExplicitSplit ? item.userAmount : undefined,
               category_id: cat.id,
               name: cat.name,
               type,
@@ -996,37 +990,17 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
       addItems(variable, 'variableExpense')
       addItems(savings, 'savings')
 
-      if (items.length > 0) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const { data: insertedItems, error: itemsError } = await (supabase.from('budget_items') as any).insert(items).select()
-        if (itemsError) throw itemsError
-
-        // Insert budget_item_assignments for items with explicit splits
-        if (insertedItems && insertedItems.length > 0) {
-          const assignments: { budget_item_id: string; user_id: string; amount: number }[] = []
-
-          insertedItems.forEach((inserted: { id: string; category_id: string }) => {
-            const itemState = budgetItems[inserted.category_id]
-            if (itemState?.hasExplicitSplit && itemState.userAmount !== undefined) {
-              assignments.push({
-                budget_item_id: inserted.id,
-                user_id: user.id,
-                amount: itemState.userAmount,
-              })
-            }
-          })
-
-          if (assignments.length > 0) {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            const { error: assignError } = await (supabase.from('budget_item_assignments') as any).insert(assignments)
-            if (assignError) throw assignError
-          }
-        }
+      const { error } = await writes(supabase).rpc('save_budget', {
+        p_id: existingBudget?.id ?? null,
+        p_expected: initialVersion.current,
+        p_header: budgetData,
+        p_items: items,
+      })
+      if (error?.code === 'PT409') {
+        toast.error('Budgeten har ändrats. Ladda om och kontrollera beloppen innan du sparar igen.')
+        return
       }
-
-      // The budget mutation above already refetched budgets — while the items were
-      // deleted but not yet re-inserted, so the cache holds a budget without items
-      // for the whole staleTime. Refetch now that the items are back.
+      if (error) throw error
       await queryClient.invalidateQueries({ queryKey: ['budgets'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
 
@@ -1042,6 +1016,11 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
     } finally {
       setSaving(false)
     }
+  }
+
+  if (cardReadFailed || invoicesFailed || cardsFailed || loansFailed || categoriesFailed ||
+      partnerError || periodFailed || incomesFailed || monthlyFailed) {
+    return <p role="alert">Budgetunderlaget kunde inte läsas. Ladda om innan du sparar.</p>
   }
 
   if (categoriesLoading || incomesLoading) {
@@ -1593,7 +1572,7 @@ export function BudgetForm({ existingBudget, defaultPeriod }: BudgetFormProps) {
           )}>
             <Button
               onClick={handleSubmit}
-              disabled={saving || totalIncome === 0}
+              disabled={saving || !initialized || sourcesLoading || checkingExistingBudget || incomesPending || periodChanged || totalIncome === 0}
               className={cn("h-12 shadow-lg", existingBudget ? "flex-1" : "w-full")}
             >
               {saving ? (

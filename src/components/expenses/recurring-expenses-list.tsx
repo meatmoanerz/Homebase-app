@@ -10,7 +10,9 @@ import {
   useUpdateRecurringExpense,
   type RecurringExpenseWithCategory,
 } from '@/hooks/use-recurring-expenses'
-import { useCreateExpense } from '@/hooks/use-expenses'
+import { useQueryClient } from '@tanstack/react-query'
+import { writes } from '@/lib/supabase/writes'
+import { createClient } from '@/lib/supabase/client'
 import { useCategoriesByType } from '@/hooks/use-categories'
 import { useUser, usePartner } from '@/hooks/use-user'
 import { formatCurrency, formatDayOrdinal } from '@/lib/utils/formatters'
@@ -30,7 +32,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils/cn'
 import { toast } from 'sonner'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
+import { format } from 'date-fns'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,7 +77,7 @@ export function RecurringExpensesList() {
   const deleteRecurringExpense = useDeleteRecurringExpense()
   const toggleRecurringExpense = useToggleRecurringExpense()
   const updateRecurringExpense = useUpdateRecurringExpense()
-  const createExpense = useCreateExpense()
+  const queryClient = useQueryClient()
 
   const [isCollapsed, setIsCollapsed] = useState(false)
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
@@ -190,64 +192,18 @@ export function RecurringExpensesList() {
         return
       }
 
-      const monthStart = format(startOfMonth(now), 'yyyy-MM-dd')
-      const monthEnd = format(endOfMonth(now), 'yyyy-MM-dd')
-
-      const { createClient } = await import('@/lib/supabase/client')
-      const supabase = createClient()
-
-      const { data: existingExpenses } = await supabase
-        .from('expenses')
-        .select('recurring_expense_id')
-        .gte('date', monthStart)
-        .lte('date', monthEnd)
-        .eq('is_recurring', true)
-        .not('recurring_expense_id', 'is', null)
-
-      const existingIds = new Set(
-        existingExpenses?.map((e: any) => e.recurring_expense_id).filter(Boolean) || []
-      )
-
-      const expensesToRegister = activeExpenses.filter((e) => !existingIds.has(e.id))
-
-      if (expensesToRegister.length === 0) {
-        toast.info('Alla återkommande utgifter är redan registrerade för denna månad')
-        setRegisterDialogOpen(false)
-        return
-      }
-
-      if (expensesToRegister.length < activeExpenses.length) {
-        const alreadyRegistered = activeExpenses.length - expensesToRegister.length
-        toast.info(
-          `${alreadyRegistered} utgifter är redan registrerade. Registrerar ${expensesToRegister.length} nya.`
-        )
-      }
-
-      const promises = expensesToRegister.map((recurring) => {
-        let expenseDate: Date
-        if (recurring.day_of_month === 31) {
-          expenseDate = endOfMonth(now)
-        } else {
-          expenseDate = new Date(now.getFullYear(), now.getMonth(), recurring.day_of_month)
-        }
-
-        return createExpense.mutateAsync({
-          category_id: recurring.category_id,
-          description: recurring.description,
-          amount: recurring.amount,
-          date: format(expenseDate, 'yyyy-MM-dd'),
-          cost_assignment: recurring.cost_assignment,
-          assigned_to: recurring.assigned_to,
-          is_ccm: recurring.is_ccm,
-          is_recurring: true,
-          recurring_expense_id: recurring.id,
-        } as any)
+      const { data, error } = await writes(createClient()).rpc('register_recurring', {
+        p_day: format(now, 'yyyy-MM-dd'),
+        p_due_only: false,
       })
-
-      await Promise.all(promises)
-      toast.success(`${expensesToRegister.length} utgifter registrerade! 🎉`)
+      if (error) throw error
+      await Promise.all(['expenses', 'dashboard', 'savings-goals', 'savings-goal-contributions'].map(
+        key => queryClient.invalidateQueries({ queryKey: [key] })
+      ))
+      if (data.processed) toast.success(`${data.processed} utgifter registrerade!`)
+      else toast.info('Alla återkommande utgifter är redan registrerade för denna månad')
       setRegisterDialogOpen(false)
-    } catch (error: any) {
+    } catch (error) {
       toast.error('Kunde inte registrera utgifter')
       console.error('Registration error:', error)
     } finally {
@@ -281,9 +237,6 @@ export function RecurringExpensesList() {
   const totalAmount = recurringExpenses.reduce((sum, e) => sum + (e.is_active ? e.amount : 0), 0)
 
   const dayOptions = [...Array(28)].map((_, i) => i + 1).concat([31])
-  const hasFilteredResults = filteredCategories.variable.length > 0 ||
-    filteredCategories.fixed.length > 0 ||
-    filteredCategories.savings.length > 0
 
   return (
     <>

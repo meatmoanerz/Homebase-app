@@ -134,10 +134,7 @@ export function useHouseholdIncomeDetails() {
       const response = await fetch('/api/household-incomes', { cache: 'no-store' })
       const data = await response.json()
       
-      if (data.error) {
-        console.error('Error fetching household incomes:', data.error)
-        return { userIncomes: [], partnerIncomes: [], userId: null, partnerId: null, partnerName: null }
-      }
+      if (!response.ok || data.error) throw new Error(data.error || 'Kunde inte läsa inkomster')
       
       return data as {
         userIncomes: Income[]

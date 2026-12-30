@@ -38,7 +38,7 @@ export function CCMExpensesList() {
   const { data: user } = useUser()
   const { data: partner } = usePartner()
   const invoiceBreakDate = user?.ccm_invoice_break_date || 1
-  const { data: ccmExpenses = [], isLoading } = useCCMExpenses(invoiceBreakDate)
+  const { data: ccmExpenses = [], isLoading, isError: cardReadFailed } = useCCMExpenses()
   const deleteExpense = useDeleteExpense()
   const [editExpense, setEditExpense] = useState<ExpenseWithCategory | null>(null)
   const [editDialogOpen, setEditDialogOpen] = useState(false)
@@ -81,6 +81,7 @@ export function CCMExpensesList() {
     )
   }
 
+  if (cardReadFailed) return <p role="alert">Kunde inte läsa kortköpen. Försök igen.</p>
   if (isLoading) {
     return (
       <Card className="border-0 shadow-sm">

@@ -61,3 +61,11 @@ test('the pace warning waits for the period and allows a margin', () => {
   assert.equal(getCardPace({ spent: 1001, budget: 1000, elapsed: 0.05 })?.status, 'over')
   assert.equal(getCardPace({ spent: 500, budget: 0, elapsed: 0.5 }), null)
 })
+
+test('refund on statement does not reconcile a purchase', () => {
+  const purchase = { date: '2026-03-01', description: 'ICA', amount: 100 }
+  const refund = { ...purchase, amount: -100 }
+  assert.deepEqual(reconcileInvoice([refund], [purchase], () => true), {
+    matched: 0, missing: [refund], extra: [purchase],
+  })
+})
